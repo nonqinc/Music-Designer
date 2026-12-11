@@ -132,6 +132,7 @@ class MainWindow(QMainWindow):
         tb.addWidget(self.key)
         tb.addSeparator()
         btn("📤 書き出し", "WAV / MP3 / MIDI / 楽譜 に書き出す", self.export)
+        btn("🖨 印刷", "楽譜・パート譜・コード譜を印刷／PDFに保存（Ctrl+P）", self.print_dialog)
         btn("⚙ 設定", "出力デバイス・音質・音源", self.open_settings)
         self.ai_b = btn("🤖 AI", "AI作曲アシスタントを表示／非表示", self._toggle_ai, checkable=True)
 
@@ -252,6 +253,7 @@ class MainWindow(QMainWindow):
         self._act(m, "名前を付けて保存…", self.save_as, QKeySequence.SaveAs)
         m.addSeparator()
         self._act(m, "書き出し（WAV / MP3 / MIDI / 楽譜）…", self.export, "Ctrl+E")
+        self._act(m, "印刷・PDF（楽譜・パート譜・コード譜）…", self.print_dialog, QKeySequence.Print)
         m.addSeparator()
         self._act(m, "終了", self.close, QKeySequence.Quit)
         e = mb.addMenu("編集")
@@ -267,7 +269,8 @@ class MainWindow(QMainWindow):
         imp = mb.addMenu("読み取り")
         self._act(imp, "鼻歌・マイク・MIDIキーボード・音声ファイルから作る…", self.record_dialog, "Ctrl+R")
         self._act(imp, "音楽ファイルを楽器別に分けて楽譜にする…", self.separate_dialog, "Ctrl+Shift+R")
-        self._act(imp, "写真・PDF の楽譜から作る…", self.read_score_image, "Ctrl+Shift+O")
+        self._act(imp, "写真・PDF の楽譜から作る（複数ページ可・傾き自動補正）…", self.read_score_image, "Ctrl+Shift+O")
+        self._act(imp, "スキャナから楽譜を読み取る…", self.scan_score)
         s = mb.addMenu("設定")
         self._act(s, "出力デバイス・音質・音源…", self.open_settings)
         self._act(s, "AIの設定（APIキー）…", self.open_ai_settings)
@@ -516,12 +519,42 @@ class MainWindow(QMainWindow):
             return
         if not self.maybe_save():
             return
-        p, _ = QFileDialog.getOpenFileName(self, "楽譜の写真・PDFを選ぶ", self.settings.last_dir,
-                                           "楽譜の画像・PDF (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp *.pdf)")
-        if not p:
+        ps, _ = QFileDialog.getOpenFileNames(
+            self, "楽譜の写真・PDFを選ぶ（複数ページはまとめて選べます）", self.settings.last_dir,
+            "楽譜の画像・PDF (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp *.pdf)")
+        if not ps:
             return
-        self.settings.last_dir = str(Path(p).parent)
-        prog = QProgressDialog("楽譜を読み取っています…（1ページ数秒〜1分）", "やめる", 0, 100, self)
+        self.settings.last_dir = str(Path(ps[0]).parent)
+        self._omr(sorted(ps) if len(ps) > 1 else ps)
+
+    def scan_score(self):
+        from ..engine import omr, scanner
+        if not scanner.available():
+            QMessageBox.information(self, "スキャナ", "スキャナは Windows でのみ使えます。")
+            return
+        if not omr.available() or not self.maybe_save():
+            return
+        import tempfile
+        d = Path(tempfile.mkdtemp(prefix="md_scan_"))
+        pages = []
+        while True:
+            try:
+                p = scanner.scan_page(str(d / f"page{len(pages) + 1:02d}.png"))
+            except RuntimeError as e:
+                QMessageBox.warning(self, "スキャナ", str(e))
+                break
+            if not p:
+                break
+            pages.append(p)
+            if QMessageBox.question(self, "スキャナ", f"{len(pages)} ページ読み取りました。\n続けて次のページもスキャンしますか？") \
+                    != QMessageBox.Yes:
+                break
+        if pages:
+            self._omr(pages)
+
+    def _omr(self, paths: list[str]):
+        from ..engine import omr
+        prog = QProgressDialog(f"楽譜を読み取っています…（{len(paths)} ファイル。1ページ数秒〜1分）", "やめる", 0, 100, self)
         prog.setWindowModality(Qt.WindowModal)
         prog.setMinimumDuration(0)
         prog.setValue(0)
@@ -533,9 +566,9 @@ class MainWindow(QMainWindow):
             self._update_title()
             n = sum(len(t.notes) for t in song.tracks)
             self.statusBar().showMessage(
-                f"{n} 個の音符を読み取りました。間違いは、ピアノロールで直してください（再生して確かめられます）", 12000)
+                f"{n} 個の音符を読み取りました。間違いは、五線譜タブかピアノロールで直してください", 12000)
 
-        w = workers.start(self, lambda progress=None, cancel=None: omr.recognize(p, progress, cancel),
+        w = workers.start(self, lambda progress=None, cancel=None: omr.recognize_files(paths, progress, cancel),
                           on_done=done,
                           on_fail=lambda m: (prog.close(), m and QMessageBox.warning(self, "読み取れません", m)),
                           on_progress=lambda f: prog.setValue(int(f * 100)))
@@ -874,11 +907,21 @@ class MainWindow(QMainWindow):
         self.settings.last_dir = str(self.path.parent)
         return self.save()
 
+    def print_dialog(self, pdf_first: bool = False):
+        from .printing import PrintDialog
+        if not self.song.tracks:
+            QMessageBox.information(self, "印刷", "楽器がありません。")
+            return
+        PrintDialog(self, pdf_first).exec()
+
     def export(self):
         dlg = ExportDialog(self.settings, self)
         if not dlg.exec():
             return
         kind, sr, depth = dlg.values()
+        if kind == "pdf":
+            self.print_dialog(True)
+            return
         ext = {"wav": "wav", "mp3": "mp3", "mid": "mid", "xml": "musicxml", "stems": "wav"}[kind]
         base = Path(self.settings.last_dir or Path.home()) / f"{self.song.title}.{ext}"
         filt = {"wav": "WAV (*.wav)", "mp3": "MP3 (*.mp3)", "mid": "MIDI (*.mid)",
@@ -993,7 +1036,14 @@ class MainWindow(QMainWindow):
             " ・初回は ⚙ から Claude / Gemini / ChatGPT のどれかのAPIキーを入れてください\n\n"
             "【再生・書き出し】\n"
             " ・スペースキーで再生／停止、小節番号の帯をクリックで再生位置\n"
-            " ・「書き出し」で WAV / MP3 / MIDI / 楽譜(MusicXML)"))
+            " ・「書き出し」で WAV / MP3 / MIDI / 楽譜(MusicXML・PDF)\n"
+            " ・🖨「印刷」で楽譜・パート譜・コード譜を印刷／PDF保存（Ctrl+P）\n\n"
+            "【五線譜・コード】\n"
+            " ・「五線譜」タブでクリックして音符を置く・選んで動かす（数字キー1〜5で長さ）\n"
+            " ・🎸コードでコード名を入れる、✨で自動、🎹で伴奏づくり、「コード譜」で一覧\n\n"
+            "【読み取り】\n"
+            " ・写真・PDF・スキャナから楽譜を読む（向き・傾きは自動で補正）\n"
+            " ・鼻歌・MIDIキーボード・音楽ファイル（楽器別に分離）から楽譜を作る"))
 
     # ================= その他 =================
     def dragEnterEvent(self, e):

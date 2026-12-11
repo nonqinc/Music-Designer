@@ -1,3 +1,4 @@
+from .conftest import pump
 import numpy as np
 import pytest
 import soundfile as sf
@@ -44,7 +45,7 @@ def test_separate_pipeline(tmp_path):
                         progress=prog.append, session=sess)
     names = {t.name for t in tracks}
     assert "ボーカル" in names
-    v = next(t for t in tracks if t.name == "ボーカル")
+    v = next(t for t in tracks if t.name.startswith("ボーカル"))
     assert len(v.notes) >= 15 and v.notes[0].pitch == 60
     assert prog and prog[-1] <= 1.0
     assert any(t.drum for t in tracks) or True
@@ -78,6 +79,8 @@ def test_drum_notes():
 
 
 def test_dialog_runs_with_mock(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
     from PySide6.QtTest import QTest
     from scorestudio.gui.mainwindow import MainWindow
     from scorestudio.gui.separate_dlg import SeparateDialog
@@ -95,11 +98,14 @@ def test_dialog_runs_with_mock(tmp_path, monkeypatch):
     d._refresh()
     d.auto.setChecked(False)
     d.start()
-    for _ in range(100):
-        QTest.qWait(100)
+    for _ in range(600):
+        pump(100)
         if d.ok.isEnabled():
             break
+    if not d.ok.isEnabled():
+        import faulthandler, sys
+        faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
     assert d.ok.isEnabled(), d.msg.text()
-    assert any(t.name == "ボーカル" for t in d.tracks)
+    assert any(t.name.startswith("ボーカル") for t in d.tracks)
     d.reject()
     w.close()

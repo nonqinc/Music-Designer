@@ -86,6 +86,23 @@ def _merge(songs: list[Song]) -> Song:
     return base
 
 
+def recognize_files(paths: list[str], progress=None, cancel=None) -> Song:
+    """複数の画像・PDF（ページ順）をまとめて 1 曲にする。"""
+    songs = []
+    for k, p in enumerate(paths):
+        sub = (lambda f, k=k: progress((k + f) / len(paths))) if progress else None
+        try:
+            songs.append(recognize(p, sub, cancel))
+        except RuntimeError:
+            if len(paths) == 1:
+                raise
+    if not songs:
+        raise RuntimeError("五線や音符を読み取れませんでした。楽譜全体が写っていて、明るくピントが合った画像を使ってください。")
+    song = _merge(songs) if len(songs) > 1 else songs[0]
+    song.title = Path(paths[0]).stem
+    return song
+
+
 def recognize(path: str, progress=None, cancel=None) -> Song:
     """画像または PDF から Song を作る。PDF は全ページ（最大 30 ページ）を読む。"""
     if not available():
@@ -102,11 +119,18 @@ def recognize(path: str, progress=None, cancel=None) -> Song:
             from homr.pdf_utils import render_pdf_to_image
             pages = render_pdf_to_image(str(img))[:30]
         songs = []
+        from . import orient
         for i, pg in enumerate(pages):
             if cancel is not None and cancel.is_set():
                 raise InterruptedError()
             if progress:
                 progress(0.05 + 0.9 * i / len(pages))
+            fixed = str(Path(pg).with_name(f"fixed_{i}.png"))
+            try:
+                orient.straighten_file(pg, fixed)      # 横向き・逆さま・傾きを直す
+                pg = fixed
+            except Exception:
+                pass
             try:
                 xml = process_image(pg, _config(), XmlGeneratorArguments())
             except NoStaffDetectedError:

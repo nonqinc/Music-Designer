@@ -178,7 +178,9 @@ def song_context(song: Song, current_track: int = 0, note_limit: int = CONTEXT_N
             "time_signature": f"{song.beats_per_bar}/{song.beat_unit}",
             "key_fifths": song.key, "bar_length_beats": song.bar_length,
             "length_bars": song.length_bars(1) if total else 0,
-            "selected_track_index": current_track, "tracks": tracks}
+            "selected_track_index": current_track,
+            "chords": [[round(c.start, 3), c.name] for c in sorted(song.chords, key=lambda c: c.start)],
+            "tracks": tracks}
 
 
 SYSTEM_PROMPT = """あなたは作曲アプリ「Music Designer」に常駐する、親切で腕のよい作曲・編曲アシスタントです。
@@ -211,6 +213,7 @@ SYSTEM_PROMPT = """あなたは作曲アプリ「Music Designer」に常駐す�
 {"type":"remove_notes","track":1,"from_beat":0,"to_beat":8,"pitch_min":60,"pitch_max":72}   ← 範囲・音域は省略可
 {"type":"delete_track","track":2}
 {"type":"set_lyrics","track":1,"text":"きらきらひかる おそらのほしよ"}   ← 歌声トラック(singing_voice がある track)専用。歌詞を音符に 1 音ずつ順番に割り当てる
+{"type":"set_chords","chords":[[0,"C"],[4,"Am7"],[8,"F"],[12,"G7"]],"replace":true}   ← コード名（拍, コード名）。replace=false なら指定した拍だけ書き換え。コード譜・五線譜の上に表示される
 track は曲データの index。新規に追加した直後のトラックを同じ返答内で編集したい場合は add_track に notes を含めてください。
 
 # 作曲のルール
@@ -377,6 +380,21 @@ def apply_actions(song: Song, actions: list[dict]) -> tuple[list[str], list[str]
                 log.append(f"「{t.name}」に歌詞を設定（{used}音）")
                 if extra:
                     errs.append(f"歌詞が {extra} 音分あまりました（音符が足りません）")
+            elif typ == "set_chords":
+                from . import chords as C
+                items = a.get("chords") or []
+                if a.get("replace", True):
+                    song.chords = []
+                ok_n = 0
+                for it in items:
+                    at, name = (it[0], it[1]) if isinstance(it, (list, tuple)) else (it.get("at", it.get("start")), it.get("name"))
+                    name = str(name or "").strip()
+                    if name and not C.is_valid(name):
+                        errs.append(f"コード名「{name}」を読めませんでした")
+                        continue
+                    song.set_chord(float(at), C.normalize(name, song.key) if name else "")
+                    ok_n += 1
+                log.append(f"コードを {ok_n} 個設定")
             elif typ == "delete_track":
                 _track(song, a)
                 deletes.append(int(a["track"]))

@@ -278,7 +278,8 @@ class SettingsDialog(QDialog):
 
 class ExportDialog(QDialog):
     FORMATS = [("wav", "WAV（高音質・ハイレゾ可）"), ("mp3", "MP3（320kbps）"),
-               ("stems", "楽器ごとの WAV（まとめて）"), ("mid", "MIDI"), ("xml", "楽譜（MusicXML）")]
+               ("stems", "楽器ごとの WAV（まとめて）"), ("mid", "MIDI"), ("xml", "楽譜（MusicXML）"),
+               ("pdf", "楽譜（PDF・A4）")]
 
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent)

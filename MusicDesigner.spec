@@ -27,6 +27,7 @@ hidden += collect_submodules("pykakasi")
 hidden += collect_submodules("onnxruntime")
 hidden += collect_submodules("homr")
 hidden += collect_submodules("rapidocr")
+hidden += ["win32com", "win32com.client", "pythoncom", "pywintypes"] if os.name == "nt" else []
 hidden += ["cv2", "pypdfium2", "omegaconf", "colorlog", "pyclipper", "shapely"]
 binaries += collect_dynamic_libs("onnxruntime")
 hidden += ["scipy.signal", "lameenc", "soundfile", "sounddevice", "mido", "verovio", "mido.backends.rtmidi", "rtmidi"]

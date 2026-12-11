@@ -1,3 +1,4 @@
+from .conftest import pump
 from fractions import Fraction
 
 import pytest
@@ -93,7 +94,7 @@ def wait_render(w, ms=90000):
     ed = w.score
     t = 0
     while (ed._stale or ed._render is not None or not ed.canvas.pages) and t < ms:
-        QTest.qWait(100)
+        pump(100)
         t += 100
     assert ed.canvas.pages and not ed._stale, "楽譜が作られませんでした"
     return ed

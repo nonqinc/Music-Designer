@@ -214,6 +214,16 @@ class ScoreEditor(QWidget):
         self.canvas = Canvas(self)
         self.scroll.setWidget(self.canvas)
         lay.addWidget(self.scroll, 1)
+        from .chordui import ChordChart
+        self.chart = ChordChart(self)
+        self.chart.bar_clicked.connect(self.edit_chord_at)
+        self.chart_scroll = QScrollArea()
+        self.chart_scroll.setWidgetResizable(True)
+        self.chart_scroll.setFrameShape(QFrame.NoFrame)
+        self.chart_scroll.setWidget(self.chart)
+        self.chart_scroll.hide()
+        lay.addWidget(self.chart_scroll, 1)
+        self.view = "staff"
         self.msg = QLabel("")
         self.msg.setAlignment(Qt.AlignCenter)
         self.msg.setStyleSheet("color:#E8EAED; background:#3A3F4A; font-size:12pt; padding:30px;")
@@ -254,8 +264,9 @@ class ScoreEditor(QWidget):
         self.b_input = btn("✏ 音符を置く", "楽譜をクリックして音符を置く（Nキー）", True, lambda: self.set_mode("input"), self.mode_g)
         self.b_select = btn("☝ 選ぶ・動かす", "音符を選ぶ／ドラッグで動かす（Vキー）", True, lambda: self.set_mode("select"), self.mode_g)
         self.b_rest = btn("𝄽 休符", "クリックした場所を休符にする（Rキー）", True, lambda: self.set_mode("rest"), self.mode_g)
+        self.b_chord = btn("🎸 コード", "クリックした場所にコード名を入れる（Kキー）", True, lambda: self.set_mode("chord"), self.mode_g)
         self.b_input.setChecked(True)
-        for b in (self.b_input, self.b_select, self.b_rest):
+        for b in (self.b_input, self.b_select, self.b_rest, self.b_chord):
             r1.addWidget(b)
         r1.addSpacing(12)
         self.len_g = QButtonGroup(self)
@@ -295,6 +306,18 @@ class ScoreEditor(QWidget):
             self.clef_c.addItem(lab, k)
         self.clef_c.activated.connect(self._clef_chosen)
         r2.addWidget(self.clef_c)
+        r2.addSpacing(12)
+        self.b_auto = btn("✨ コードを自動で付ける", "今の音符からコードを推定して入れる", False, self.auto_chords)
+        self.b_acc = btn("🎹 伴奏を作る", "入っているコードから伴奏・ベースを作る", False, self.make_accomp)
+        r2.addWidget(self.b_auto)
+        r2.addWidget(self.b_acc)
+        r2.addSpacing(12)
+        self.view_g = QButtonGroup(self)
+        self.b_vstaff = btn("五線譜", "五線譜で表示・編集", True, lambda: self.set_view("staff"), self.view_g)
+        self.b_vchart = btn("コード譜", "小節ごとのコード表で表示・編集", True, lambda: self.set_view("chart"), self.view_g)
+        self.b_vstaff.setChecked(True)
+        r2.addWidget(self.b_vstaff)
+        r2.addWidget(self.b_vchart)
         r2.addStretch(1)
         self.hint = QLabel("クリック＝置く ／ ↑↓＝高さ ／ Delete＝削除")
         self.hint.setObjectName("hint")
@@ -304,7 +327,7 @@ class ScoreEditor(QWidget):
     # ================= 状態 =================
     def set_mode(self, m: str):
         self.mode = m
-        {"input": self.b_input, "select": self.b_select, "rest": self.b_rest}[m].setChecked(True)
+        {"input": self.b_input, "select": self.b_select, "rest": self.b_rest, "chord": self.b_chord}[m].setChecked(True)
         self.canvas.setCursor(Qt.CrossCursor if m != "select" else Qt.ArrowCursor)
         self.canvas.ghost = None
         self.canvas.update()
@@ -345,6 +368,76 @@ class ScoreEditor(QWidget):
         return self.main.song
 
     # ================= 描画の更新 =================
+    # ================= コード =================
+    def set_view(self, v: str):
+        self.view = v
+        (self.b_vstaff if v == "staff" else self.b_vchart).setChecked(True)
+        if v == "chart":
+            self.scroll.hide()
+            self.msg.hide()
+            self.chart.refresh()
+            self.chart_scroll.show()
+        else:
+            self.chart_scroll.hide()
+            self.scroll.show()
+            self.refresh()
+
+    def edit_chord_at(self, beat: float):
+        from .chordui import ChordDialog
+        cur = next((c.name for c in self.song.chords if abs(c.start - beat) < 1e-6), "")
+        dlg = ChordDialog(self.song, beat, cur, self._preview_chord, self)
+        if dlg.exec() and dlg.result_name is not None:
+            from ..engine import chords as C
+            name = C.normalize(dlg.result_name, self.song.key) if dlg.result_name else ""
+            self.song.set_chord(beat, name)
+            self.edited.emit("コードを入れる" if name else "コードを消す")
+            self.chart.refresh()
+
+    def _preview_chord(self, pitches):
+        ti = self._cur_track()
+        for p in pitches:
+            self.preview.emit(ti if ti is not None else 0, p)
+
+    def auto_chords(self):
+        from PySide6.QtWidgets import QMessageBox
+        from ..engine import chords as C
+        found = C.detect(self.song)
+        if not found:
+            QMessageBox.information(self, "コード", "音符がないため、コードを決められませんでした。")
+            return
+        if self.song.chords and QMessageBox.question(
+                self, "コード", "今入っているコードを、自動で決めたコードに置き換えますか？") != QMessageBox.Yes:
+            return
+        self.song.chords = found
+        self.edited.emit("コードを自動で付ける")
+        self.chart.refresh()
+        self.status.emit(f"{len(found)} 個のコードを付けました（コード譜で確認・修正できます）")
+
+    def make_accomp(self):
+        from PySide6.QtWidgets import QMessageBox
+        from ..engine import chords as C
+        from ..engine.model import Track
+        from .chordui import AccompDialog
+        if not C.segments(self.song):
+            QMessageBox.information(self, "伴奏", "先にコードを入れてください（「🎸 コード」か「✨ コードを自動で付ける」）。")
+            return
+        dlg = AccompDialog(self)
+        if not dlg.exec():
+            return
+        pat = dlg.pattern.currentData()
+        prog = dlg.inst.currentData()
+        ch, bs = C.accompaniment(self.song, pat, dlg.bass.isChecked(), 60 if prog in (25, 27) else 62)
+        t = Track(name=f"伴奏（{dlg.pattern.currentText().split('（')[0]}）", program=prog, volume=0.65)
+        t.notes = ch
+        self.song.tracks.append(t)
+        if bs:
+            b = Track(name="ベース（伴奏）", program=dlg.bass_inst.currentData(), volume=0.8)
+            b.notes = bs
+            self.song.tracks.append(b)
+        self.main.tracks.set_song(self.song, len(self.song.tracks) - 1)
+        self.edited.emit("伴奏を作る")
+        self.status.emit("伴奏を追加しました。楽器の音量や種類は左の一覧で変えられます")
+
     def show_message(self, text: str):
         self.msg.setText(text)
         self.msg.show()
@@ -352,6 +445,8 @@ class ScoreEditor(QWidget):
 
     def refresh(self):
         """曲が変わった → 少し待ってから楽譜を作り直す。"""
+        if getattr(self, "view", "staff") == "chart":
+            self.chart.refresh()
         self._stale = True
         self._timer.start(60)
 
@@ -387,7 +482,8 @@ class ScoreEditor(QWidget):
         pages_raw, idmap, staffs = res
         self.idmap, self.staffs = idmap, staffs
         self.msg.hide()
-        self.scroll.show()
+        if self.view == "staff":
+            self.scroll.show()
         pages = [Page(svg, lay) for svg, lay in pages_raw]
         self.canvas.set_pages(pages, self._last_w)
         live = {k for i in idmap.values() for k in i.get("keys", [])}
@@ -500,6 +596,10 @@ class ScoreEditor(QWidget):
         b, ti, st, t, pitch, step = tg
         self.track_picked.emit(ti)
         self.cursor_t = t
+        if self.mode == "chord":
+            beat = 4.0 / self.song.beat_unit
+            self.edit_chord_at(E.snap(t, beat) if self.grid() >= beat else E.snap(t, beat / 2))
+            return
         if self.mode == "rest":
             n = E.make_rest(self.song, ti, st, t, self.cur_len(), self.voice)
             self.sel = set()
@@ -592,6 +692,8 @@ class ScoreEditor(QWidget):
             self.set_mode("input")
         elif k == Qt.Key_V and not ctrl:
             self.set_mode("select")
+        elif k == Qt.Key_K:
+            self.set_mode("chord")
         elif k == Qt.Key_R:
             self.set_mode("rest")
         elif k == Qt.Key_A and ctrl:

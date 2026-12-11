@@ -11,3 +11,4 @@ pykakasi>=2.3
 homr>=1.0
 python-rtmidi>=1.5
 onnxruntime>=1.18
+pywin32>=306; sys_platform == "win32"

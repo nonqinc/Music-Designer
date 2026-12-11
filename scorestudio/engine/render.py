@@ -14,7 +14,7 @@ MAX_CHANNELS = 64
 MAX_SYNTH_SR = 96000
 
 _cache: dict[tuple, Synth] = {}
-_cache_lock = threading.Lock()
+_cache_lock = threading.RLock()   # 同じスレッドから入れ子で取れるように
 
 
 def get_synth(sf2: str, sr: int) -> Synth:
@@ -80,8 +80,8 @@ def render_song(song: Song, sf2: str, sr: int = 48000,
         a = render_song(song, sf2, base, only_track, progress, cancel, normalize=False)
         a = resample(a, base, sr)
         return safe_level(a) if normalize else a
-    syn = get_synth(sf2, sr)
     with _cache_lock:
+        syn = get_synth(sf2, sr)      # 取り出しと使用を同じロックの中で（別スレッドに捨てられないように）
         syn.reset()
         syn.all_off()
         audible = set(id(t) for t in song.audible_tracks())

@@ -94,15 +94,12 @@ def _voice_groups(notes: list[Note], song: Song, total: Fraction, drum: bool = F
     for i, s in enumerate(starts):
         nxt = starts[i + 1] if i + 1 < len(starts) else total
         ln = min(nice(n.start + n.length) - s for n in groups[s])
-        gap = nxt - (s + ln)
-        # わずかな隙間（スタッカート気味の入力・録音）は次の音までつなげる
+        # わずかな隙間（スタッカート気味の入力・録音）は、次の音か小節の終わりまでつなげる
+        bar_end = (s // bar + 1) * bar
+        target = min(nxt, bar_end) if s + ln <= bar_end else nxt
+        gap = target - (s + ln)
         if 0 < gap < Fraction(1, 4) and gap <= ln / 4:
-            ln = nxt - s
-        elif gap > 0 and i + 1 == len(starts):
-            bar_end = (s // bar + 1) * bar
-            g2 = bar_end - (s + ln)
-            if 0 < g2 < Fraction(1, 4) and g2 <= ln / 4:
-                ln = bar_end - s
+            ln = target - s
         if drum:     # ドラムは「次の音まで（最大 1 拍）」で書く
             ln = min(nxt - s, Fraction(1), (s // bar + 1) * bar - s)
         ln = max(Fraction(1, 24), min(ln, nxt - s, total - s))
@@ -145,7 +142,8 @@ def build_score(song: Song, include_drums: bool = True, extra_bars: int = 0):
     bar = Fraction(song.bar_length).limit_denominator(48)
     end = max(Fraction(song.bar_length).limit_denominator(48),
               nice(max((n.start for t in song.tracks for n in t.notes), default=0)) + Fraction(1, 4),
-              max((nice(n.end) for t in song.tracks for n in t.notes), default=Fraction(0)))
+              max((nice(n.end) for t in song.tracks for n in t.notes), default=Fraction(0)),
+              max((nice(c.start) + Fraction(1) for c in song.chords), default=Fraction(0)))
     nbars = int(-(-end // bar)) + extra_bars
     total = nbars * bar
     staffs = staff_list(song, include_drums)
@@ -153,6 +151,7 @@ def build_score(song: Song, include_drums: bool = True, extra_bars: int = 0):
     counter = [0]
     first = True
     grand_parts: dict[int, list] = {}
+    chord_staff = next(((ti, st) for ti, st, c in staffs if c != "perc"), None) if song.chords else None
     for ti, st, cname in staffs:
         t = song.tracks[ti]
         tclef = resolve_clef(t)
@@ -212,6 +211,8 @@ def build_score(song: Song, include_drums: bool = True, extra_bars: int = 0):
                                            overrideStatus=True, cautionaryNotImmediateRepeat=False)
             except Exception:
                 pass
+        if chord_staff is not None and (ti, st) == chord_staff:
+            _insert_chords(part, song)
         _assign_ids(part, t, ti, st, tclef, idmap, counter)
         sc.insert(0, part)
         if tclef == "grand":
@@ -219,6 +220,57 @@ def build_score(song: Song, include_drums: bool = True, extra_bars: int = 0):
     for ti, parts in grand_parts.items():
         sc.insert(0, layout.StaffGroup(parts, name=song.tracks[ti].name, symbol="brace", barTogether=True))
     return sc, idmap, staffs
+
+
+def chord_symbol(name: str):
+    """コード名 → music21 の ChordSymbol（表記は入力どおりに表示）。"""
+    from music21 import harmony
+    from . import chords as C
+    p = C.parse(name)
+    if not p:
+        return None
+    root, q, bass = p
+    fig_q = {"maj7": "maj7", "m7-5": "m7b5", "mM7": "mM7", "aug": "+", "aug7": "+7", "69": "6/9",
+             "madd9": "madd9", "maj9": "maj9", "maj13": "maj13", "5": "power"}.get(q, q)
+    rn = name.split("/")[0]
+    root_txt = rn[:2] if len(rn) > 1 and rn[1] in "#b♯♭" else rn[:1]
+    fig = root_txt.replace("♯", "#").replace("♭", "b").replace("b", "-") if len(root_txt) > 1 else root_txt
+    fig = fig.upper()[0] + fig[1:]
+    try:
+        cs = harmony.ChordSymbol(fig + fig_q)
+    except Exception:
+        try:
+            cs = harmony.ChordSymbol(fig)
+        except Exception:
+            return None
+    if bass is not None:
+        try:
+            b = name.split("/")[-1].replace("b", "-")
+            cs.bass(b[0].upper() + b[1:])
+        except Exception:
+            pass
+    suffix = rn[len(root_txt):]
+    cs.chordKindStr = suffix
+    return cs
+
+
+def _insert_chords(part, song: Song):
+    from music21 import stream
+    ms = list(part.getElementsByClass(stream.Measure))
+    if not ms:
+        return
+    for c in song.chords:
+        cs = chord_symbol(c.name)
+        if cs is None:
+            continue
+        st = nice(c.start)
+        m = next((m for m in ms if Fraction(m.offset).limit_denominator(96) <= st <
+                  Fraction(m.offset).limit_denominator(96) + Fraction(m.barDuration.quarterLength).limit_denominator(96)),
+                 None)
+        if m is None:
+            continue
+        cs.quarterLength = 0
+        m.insert(float(st - Fraction(m.offset).limit_denominator(96)), cs)
 
 
 def _assign_ids(part, t: Track, ti: int, st: int, tclef: str, idmap: dict, counter: list):
@@ -231,6 +283,8 @@ def _assign_ids(part, t: Track, ti: int, st: int, tclef: str, idmap: dict, count
         conts = [(int(v.id) if str(v.id).isdigit() else 1, v) for v in m.voices] if m.voices else [(1, m)]
         for v, c in conts:
             for el in c.notesAndRests:
+                if el.classSet & {"Harmony", "ChordSymbol"}:
+                    continue
                 at = mo + Fraction(el.offset).limit_denominator(96)
                 ln = Fraction(el.quarterLength).limit_denominator(96)
                 counter[0] += 1
@@ -324,8 +378,10 @@ def export_musicxml(song: Song, path: str | Path):
 def musicxml_string(song: Song, sc=None) -> str:
     from music21.musicxml.m21ToXml import GeneralObjectExporter
     sc = sc if sc is not None else song_to_stream(song)
-    b = GeneralObjectExporter(sc).parse()
-    return b.decode("utf-8")
+    b = GeneralObjectExporter(sc).parse().decode("utf-8")
+    import re
+    # コード名は入力どおりの表記（kind の text）で出す。度数の付け足し表示は二重になるので外す
+    return re.sub(r"\s*<degree>.*?</degree>", "", b, flags=re.S)
 
 
 def render_editor(song: Song, width_px: int = 1400, scale: int = 40, extra_bars: int = 2):
@@ -338,7 +394,29 @@ def render_svg_pages(song: Song, width_px: int = 1400, scale: int = 40) -> list[
     return _verovio_pages(musicxml_string(song), width_px, scale)
 
 
-def _verovio_pages(xml: str, width_px: int, scale: int) -> list[str]:
+PRINT_SIZES = {"small": 32, "normal": 40, "large": 50}
+
+
+def render_print_pages(song: Song, track: int | None = None, size: str = "normal",
+                       landscape: bool = False) -> list[str]:
+    """印刷用（A4）の楽譜ページ。track を指定するとその楽器だけ（パート譜）。"""
+    s = song
+    if track is not None:
+        s = song.clone()
+        s.tracks = [s.tracks[track]]
+        s.title = f"{song.title}（{song.tracks[track].name}）"
+    scale = PRINT_SIZES.get(size, 40)
+    w, h = (2970, 2100) if landscape else (2100, 2970)
+    # A4 = 210×297mm。Verovio の単位(0.1mm)を scale で割り戻すと、紙 1 枚に入る量が決まる
+    opts = {"pageWidth": int(w * 100 / scale * 0.5), "pageHeight": int(h * 100 / scale * 0.5),
+            "adjustPageHeight": False, "footer": "none", "header": "auto",
+            "pageMarginLeft": 150, "pageMarginRight": 150, "pageMarginTop": 120, "pageMarginBottom": 120,
+            "justifyVertically": False, "mnumInterval": 0}
+    sc, _, _ = build_score(s, True, 0)
+    return _verovio_pages(musicxml_string(s, sc), 0, scale, opts)
+
+
+def _verovio_pages(xml: str, width_px: int, scale: int, extra: dict | None = None) -> list[str]:
     import os
     import sys
     import verovio
@@ -349,7 +427,7 @@ def _verovio_pages(xml: str, width_px: int, scale: int) -> list[str]:
             tk.setResourcePath(d)
             break
     tk.setOptions({
-        "pageWidth": int(width_px * 100 / scale),
+        "pageWidth": int(width_px * 100 / scale) if width_px else 2100,
         "pageHeight": 60000,
         "adjustPageHeight": True,
         "scale": scale,
@@ -361,6 +439,7 @@ def _verovio_pages(xml: str, width_px: int, scale: int) -> list[str]:
         "pageMarginTop": 150,
         "condense": "none",
         "mnumInterval": 1,
+        **(extra or {}),
     })
     if not tk.loadData(xml):
         raise RuntimeError("楽譜を生成できませんでした")
@@ -390,7 +469,9 @@ def svg_for_qt(svg: str, color: str = "#111111") -> str:
     return svg
 
 
-_SMUFL_TO_TEXT = {"\ue1d5": "\u2669", "\ue1d3": "\U0001D15E", "\ue1d7": "\u266a",
+_SMUFL_TO_TEXT = {"\uea64": "\u266d", "\uea66": "\u266f", "\uea65": "\u266e", "\ue260": "\u266d", "\ue262": "\u266f", "\ue261": "\u266e",
+                  "\ue263": "x", "\ue264": "\u266d\u266d", "\ue870": "\u00f8", "\ue871": "\u00b0",
+                  "\ue1d5": "\u2669", "\ue1d3": "\U0001D15E", "\ue1d7": "\u266a",
                   "\ue1e7": ".", "\ue1d2": "\U0001D15D"}
 
 
@@ -405,7 +486,9 @@ def _flatten_text(m):
     content = "".join("\u2669" if 0xE000 <= ord(ch) <= 0xF8FF else ch for ch in content)
     if not content:
         return ""
-    size = max((float(x) for x in sizes), default=405.0)
+    big = [float(x) for x in sizes]
+    # 和音記号の ♯♭ は音楽フォント用に大きい指定になっているので、文字の大きさに合わせる
+    size = min(big) if len(set(big)) > 1 and any(ch in content for ch in "\u266d\u266f\u266e") else max(big, default=405.0)
     attrs = re.sub(r'\s*font-size="[^"]*"', "", attrs)
     if " x=" not in attrs:
         for a in ("x", "y", "text-anchor"):

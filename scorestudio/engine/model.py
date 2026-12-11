@@ -53,6 +53,12 @@ class Track:
 
 
 @dataclass
+class Chord:
+    start: float          # 拍
+    name: str             # 例 "C", "Am7", "G/B", "F#m7-5"
+
+
+@dataclass
 class Song:
     title: str = "新しい曲"
     tempo: float = 120.0          # BPM
@@ -60,6 +66,7 @@ class Song:
     beat_unit: int = 4            # 拍子（分母）
     key: int = 0                  # 調号（シャープ+/フラット-の数）
     tracks: list[Track] = field(default_factory=list)
+    chords: list[Chord] = field(default_factory=list)   # コード（曲全体で 1 本）
 
     # ---- 時間計算 ----
     @property
@@ -72,6 +79,21 @@ class Song:
 
     def seconds_to_beats(self, sec: float) -> float:
         return sec * self.tempo / 60.0
+
+    def chord_at(self, beat: float) -> Chord | None:
+        """その拍で鳴っているコード。"""
+        cur = None
+        for c in sorted(self.chords, key=lambda c: c.start):
+            if c.start <= beat + 1e-6:
+                cur = c
+        return cur
+
+    def set_chord(self, beat: float, name: str):
+        """beat にコードを置く（空文字なら消す）。"""
+        self.chords = [c for c in self.chords if abs(c.start - beat) > 1e-6]
+        if name.strip():
+            self.chords.append(Chord(round(beat, 4), name.strip()))
+        self.chords.sort(key=lambda c: c.start)
 
     def end_beat(self) -> float:
         e = 0.0
@@ -105,8 +127,10 @@ class Song:
                      for nd in td.get("notes", [])]
             td = {k: v for k, v in td.items() if k != "notes" and k in Track.__dataclass_fields__}
             tracks.append(Track(**td, notes=notes))
-        kw = {k: v for k, v in d.items() if k in cls.__dataclass_fields__ and k != "tracks"}
-        return cls(**kw, tracks=tracks)
+        chords = [Chord(float(c.get("start", 0)), str(c.get("name", ""))) for c in d.get("chords", [])
+                  if isinstance(c, dict) and c.get("name")]
+        kw = {k: v for k, v in d.items() if k in cls.__dataclass_fields__ and k not in ("tracks", "chords")}
+        return cls(**kw, tracks=tracks, chords=chords)
 
     def save(self, path: str | Path):
         Path(path).write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")

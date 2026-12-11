@@ -61,6 +61,11 @@ def export_midi(song: Song, path: str | Path):
     meta.append(mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(song.tempo), time=0))
     meta.append(mido.MetaMessage("time_signature", numerator=song.beats_per_bar,
                                  denominator=song.beat_unit, time=0))
+    now = 0
+    for c in sorted(song.chords, key=lambda c: c.start):     # コード名はマーカーとして入れる
+        tick = int(round(c.start * tpb))
+        meta.append(mido.MetaMessage("marker", text=c.name, time=max(0, tick - now)))
+        now = max(now, tick)
     mf.tracks.append(meta)
     mel_ch = [c for c in range(16) if c != 9]
     mi = 0
@@ -114,6 +119,11 @@ def import_midi(path: str | Path) -> Song:
                 first_tempo = mido.tempo2bpm(msg.tempo)
             elif msg.type == "time_signature":
                 song.beats_per_bar, song.beat_unit = msg.numerator, msg.denominator
+            elif msg.type == "marker":
+                from .chords import is_valid
+                txt = _fix_text(msg.text).strip()
+                if is_valid(txt):
+                    song.set_chord(round(tick / tpb, 4), txt)
             elif msg.type == "key_signature":
                 song.key = _key_to_fifths(msg.key)
             elif msg.type == "program_change":

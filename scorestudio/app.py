@@ -112,6 +112,39 @@ def selftest(out: str) -> int:
               str(sum(len(t.notes) for t in rs.tracks)))
     except Exception as e:
         check("写真の楽譜を読む（OMR）", False, f"{type(e).__name__}: {e}")
+    try:
+        from .engine import chords as _C
+        d3 = demo_song()
+        d3.chords = _C.detect(d3)
+        check("コードの自動判定", [c.name for c in d3.chords] == ["C", "F", "C", "G"], " ".join(c.name for c in d3.chords))
+        ch, bs = _C.accompaniment(d3, "arpeggio")
+        check("コードから伴奏", len(ch) > 20 and len(bs) > 3)
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance() or QApplication([])
+        from .gui import printing as _P
+        for kind in ("score", "chart"):
+            n = _P.write_pdf(str(outd / f"print_{kind}.pdf"), d3, kind, _P.make_svgs(d3, kind, None, "normal", False))
+            check(f"PDF出力（{'楽譜' if kind == 'score' else 'コード譜'}）",
+                  n >= 1 and (outd / f"print_{kind}.pdf").read_bytes()[:4] == b"%PDF", f"{n}ページ")
+    except Exception as e:
+        check("コード・印刷", False, f"{type(e).__name__}: {e}")
+    try:
+        from .engine import orient
+        import numpy as np
+        import cv2
+        base = cv2.imread(str(outd / "omr_in.png"))
+        rot = orient._rotate(np.ascontiguousarray(np.rot90(base)), 12)
+        fixed, ang = orient.straighten(rot)
+        check("写真の向き・傾きの補正", abs(((ang + 90 + 12) % 360)) < 1.5 or abs(((ang + 90 + 12) % 360) - 360) < 1.5,
+              f"{ang:.1f}°")
+    except Exception as e:
+        check("写真の向き・傾きの補正", False, f"{type(e).__name__}: {e}")
+    try:
+        from .engine import scanner
+        if sys.platform == "win32":
+            check("スキャナの部品（WIA）", scanner.available())
+    except Exception as e:
+        check("スキャナの部品（WIA）", False, str(e))
     devs = audio.list_output_devices()
     say("出力デバイス: " + ", ".join(f"{d['name']} [{d['api']}]" for d in devs[:12]))
 

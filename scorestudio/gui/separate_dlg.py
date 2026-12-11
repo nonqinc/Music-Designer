@@ -35,12 +35,15 @@ class SeparateDialog(QDialog):
         f = QFormLayout()
         self.cb = {}
         row = QHBoxLayout()
-        for k in ("vocals", "bass", "other", "drums"):
+        for k in ("vocals", "guitar", "piano", "bass", "other", "drums"):
             c = QCheckBox(S.STEM_JA[k])
             c.setChecked(True)
             self.cb[k] = c
             row.addWidget(c)
         f.addRow("楽譜にするパート", row)
+        self.guess = QCheckBox("音色を聞き分けて、近い楽器の音にする（エレキギター・ストリングス・フルートなど）")
+        self.guess.setChecked(True)
+        f.addRow("", self.guess)
         self.grid = QComboBox()
         self.grid.addItems(["ざっくり（8分音符まで）", "細かく（16分音符まで）"])
         f.addRow("細かさ", self.grid)
@@ -70,9 +73,17 @@ class SeparateDialog(QDialog):
         self._refresh()
 
     def _refresh(self):
-        has = S.has_model()
-        self.model_l.setText("✅ 分離モデル：準備できています" if has else "分離モデルがまだありません（初回だけダウンロードが必要です）")
-        self.dl_b.setVisible(not has)
+        has, new = S.has_model(), S.has_new_model()
+        if new:
+            self.model_l.setText("✅ 分離モデル：準備できています（6パート：ボーカル・ギター・ピアノ・ベース・その他・ドラム）")
+        elif has:
+            self.model_l.setText("✅ 4パート版のモデルがあります。ギター・ピアノも分けるには新しいモデルを入れてください")
+            self.dl_b.setText(f"ギター・ピアノも分けられるモデルを入れる（約{S.MODEL_MB}MB）")
+        else:
+            self.model_l.setText("分離モデルがまだありません（初回だけダウンロードが必要です）")
+        self.dl_b.setVisible(not new)
+        for k in ("guitar", "piano"):
+            self.cb[k].setEnabled(new)
         self.run_b.setEnabled(bool(self.path) and has and not self.worker)
 
     def pick(self):
@@ -114,8 +125,10 @@ class SeparateDialog(QDialog):
         self.msg.setText("分離して解析しています…")
         path = self.path
 
+        sf2 = self.main.sf2 if self.guess.isChecked() else None
+
         def job(progress=None, cancel=None):
-            return S.run(path, which, tempo, grid, progress, cancel)
+            return S.run(path, which, tempo, grid, progress, cancel, sf2=sf2)
 
         self.worker = workers.start(self, job, on_done=self._done, on_fail=self._fail,
                                     on_progress=lambda f: self.bar.setValue(int(f * 100)))
