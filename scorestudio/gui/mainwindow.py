@@ -259,10 +259,9 @@ class MainWindow(QMainWindow):
         self._act(e, "この楽器の音符をすべて削除", self.clear_track)
         imp = mb.addMenu("読み取り")
         self._act(imp, "鼻歌・マイク・MIDIキーボード・音声ファイルから作る…", self.record_dialog, "Ctrl+R")
-        for t in ("写真・PDF の楽譜から作る（次の段階で対応）",
-                  "音楽ファイルを楽器別に分ける（次の段階で対応）"):
-            a = imp.addAction(t)
-            a.setEnabled(False)
+        self._act(imp, "音楽ファイルを楽器別に分けて楽譜にする…", self.separate_dialog, "Ctrl+Shift+R")
+        a = imp.addAction("写真・PDF の楽譜から作る（次の段階で対応）")
+        a.setEnabled(False)
         s = mb.addMenu("設定")
         self._act(s, "出力デバイス・音質・音源…", self.open_settings)
         self._act(s, "AIの設定（APIキー）…", self.open_ai_settings)
@@ -502,6 +501,21 @@ class MainWindow(QMainWindow):
             self.select_track(len(self.song.tracks) - 1)
             self.roll.center_on_pitch(int(sum(n.pitch for n in t.notes) / len(t.notes)))
             self.statusBar().showMessage("録音から楽譜を作りました。楽器の変更や音符の手直しができます", 8000)
+            self._apply_live_track()
+
+    def separate_dialog(self):
+        from .separate_dlg import SeparateDialog
+        dlg = SeparateDialog(self)
+        if dlg.exec() and dlg.tracks:
+            if dlg.set_tempo:
+                self.song.tempo = dlg.tempo
+                self._sync_header()
+            self.song.tracks.extend(dlg.tracks)
+            self.commit("音楽ファイルから作成")
+            n = len(self.song.tracks)
+            self.tracks.set_song(self.song, n - len(dlg.tracks))
+            self.select_track(n - len(dlg.tracks))
+            self.statusBar().showMessage("楽器ごとの楽譜を作りました。聞き比べて手直ししてください", 8000)
             self._apply_live_track()
 
     def _kbd_on(self, pitch):

@@ -92,10 +92,10 @@ def yin_track(x: np.ndarray, sr: int = SR, fmin: float = 70.0, fmax: float = 110
     return midi, voiced, rms
 
 
-def mono_notes(x: np.ndarray, sr: int = SR, min_ms: float = 90.0) -> list[tuple[float, float, int, int]]:
+def mono_notes(x: np.ndarray, sr: int = SR, min_ms: float = 90.0, fmin: float = 70.0, fmax: float = 1100.0) -> list[tuple[float, float, int, int]]:
     """(開始秒, 長さ秒, MIDI音高, 強さ) の一覧。"""
     hop = 256
-    midi, voiced, rms = yin_track(x, sr, hop=hop)
+    midi, voiced, rms = yin_track(x, sr, fmin=fmin, fmax=fmax, hop=hop)
     # 中央値フィルタで揺れを均す
     m = midi.copy()
     for i in range(len(m)):

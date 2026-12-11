@@ -9,3 +9,4 @@ music21>=9.1
 verovio>=4.3
 pykakasi>=2.3
 python-rtmidi>=1.5
+onnxruntime>=1.18

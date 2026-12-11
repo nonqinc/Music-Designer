@@ -85,6 +85,11 @@ def selftest(out: str) -> int:
     t_ = np.arange(int(1.0 * tr.SR)) / tr.SR
     nn, _ = tr.analyze((np.sin(2 * np.pi * 440 * t_) * 0.5).astype("float32"), tr.SR, "mono", 120)
     check("鼻歌の音高解析", len(nn) == 1 and nn[0].pitch == 69, str([(n.pitch, n.length) for n in nn]))
+    try:
+        import onnxruntime as ort
+        check("楽器分離の部品（onnxruntime）", "CPUExecutionProvider" in ort.get_available_providers())
+    except Exception as e:
+        check("楽器分離の部品（onnxruntime）", False, str(e))
     devs = audio.list_output_devices()
     say("出力デバイス: " + ", ".join(f"{d['name']} [{d['api']}]" for d in devs[:12]))
 
