@@ -96,7 +96,18 @@ def selftest(out: str) -> int:
     return 0 if ok else 1
 
 
+def _fix_std_streams():
+    """コンソールなし(EXE)では stdout/stderr が None。ライブラリの警告出力で落ちないよう補う。"""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            try:
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+            except Exception:
+                pass
+
+
 def main():
+    _fix_std_streams()
     args = sys.argv[1:]
     if args and args[0] == "--selftest":
         out = args[1] if len(args) > 1 else "selftest_out"
