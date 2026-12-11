@@ -55,8 +55,31 @@ class _Relay(QObject):
             self.on_progress(f)
 
 
+_alive: set = set()   # 動作中の (Worker, QThread)。終了するまで破棄されないよう保持する
+
+
+def shutdown(timeout_ms: int = 3000):
+    """終了時：動作中の処理に中止を伝え、スレッドの終了を待つ。"""
+    for w in list(_alive):
+        w.cancel.set()
+        th = w._thread
+        th.quit()
+        th.wait(timeout_ms)
+
+
+def wait_all(timeout_ms: int = 5000):
+    """テスト用：すべての処理の完了と後始末を待つ。"""
+    import time
+    from PySide6.QtCore import QCoreApplication
+    t0 = time.time()
+    while _alive and (time.time() - t0) * 1000 < timeout_ms:
+        QCoreApplication.processEvents()
+        time.sleep(0.01)
+    QCoreApplication.processEvents()
+
+
 def start(parent, fn, *args, on_done=None, on_fail=None, on_progress=None, **kw) -> Worker:
-    th = QThread(parent)
+    th = QThread()          # 親を付けない（親が先に消えても、動作中のスレッドを壊さない）
     w = Worker(fn, *args, **kw)
     relay = _Relay(parent, on_done, on_fail, on_progress)
     w.moveToThread(th)
@@ -67,12 +90,14 @@ def start(parent, fn, *args, on_done=None, on_fail=None, on_progress=None, **kw)
     w.done.connect(th.quit)
     w.failed.connect(th.quit)
     w._thread, w._relay = th, relay
-    parent._workers = getattr(parent, "_workers", set())
-    parent._workers.add(w)
+    _alive.add(w)
 
     def cleanup():
-        parent._workers.discard(w)
-        relay.deleteLater()
+        _alive.discard(w)
+        try:
+            relay.deleteLater()
+        except RuntimeError:
+            pass
         th.deleteLater()
 
     th.finished.connect(cleanup)

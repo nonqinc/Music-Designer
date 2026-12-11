@@ -861,6 +861,7 @@ class MainWindow(QMainWindow):
         if self.engine:
             self.engine.stop_stream()
         self.settings.save()
+        workers.shutdown()
         e.accept()
 
 
