@@ -9,6 +9,8 @@ root = Path(SPECPATH)
 datas = [(str(root / "assets"), "assets")]
 datas += collect_data_files("verovio")
 datas += collect_data_files("pykakasi")
+datas += collect_data_files("homr")
+datas += collect_data_files("rapidocr")
 # music21: コーパス（大容量の曲データ）は除外
 datas += [d for d in collect_data_files("music21") if "corpus" not in d[0].replace("\\", "/")]
 
@@ -23,6 +25,9 @@ binaries += collect_dynamic_libs("lameenc")
 hidden = collect_submodules("music21", filter=lambda n: ".corpus" not in n and ".test" not in n)
 hidden += collect_submodules("pykakasi")
 hidden += collect_submodules("onnxruntime")
+hidden += collect_submodules("homr")
+hidden += collect_submodules("rapidocr")
+hidden += ["cv2", "pypdfium2", "omegaconf", "colorlog", "pyclipper", "shapely"]
 binaries += collect_dynamic_libs("onnxruntime")
 hidden += ["scipy.signal", "lameenc", "soundfile", "sounddevice", "mido", "verovio", "mido.backends.rtmidi", "rtmidi"]
 

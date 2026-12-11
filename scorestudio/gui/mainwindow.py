@@ -260,8 +260,7 @@ class MainWindow(QMainWindow):
         imp = mb.addMenu("読み取り")
         self._act(imp, "鼻歌・マイク・MIDIキーボード・音声ファイルから作る…", self.record_dialog, "Ctrl+R")
         self._act(imp, "音楽ファイルを楽器別に分けて楽譜にする…", self.separate_dialog, "Ctrl+Shift+R")
-        a = imp.addAction("写真・PDF の楽譜から作る（次の段階で対応）")
-        a.setEnabled(False)
+        self._act(imp, "写真・PDF の楽譜から作る…", self.read_score_image, "Ctrl+Shift+O")
         s = mb.addMenu("設定")
         self._act(s, "出力デバイス・音質・音源…", self.open_settings)
         self._act(s, "AIの設定（APIキー）…", self.open_ai_settings)
@@ -502,6 +501,38 @@ class MainWindow(QMainWindow):
             self.roll.center_on_pitch(int(sum(n.pitch for n in t.notes) / len(t.notes)))
             self.statusBar().showMessage("録音から楽譜を作りました。楽器の変更や音符の手直しができます", 8000)
             self._apply_live_track()
+
+    def read_score_image(self):
+        from ..engine import omr
+        if not omr.available():
+            QMessageBox.warning(self, "読み取れません", "楽譜を読む部品が入っていません。")
+            return
+        if not self.maybe_save():
+            return
+        p, _ = QFileDialog.getOpenFileName(self, "楽譜の写真・PDFを選ぶ", self.settings.last_dir,
+                                           "楽譜の画像・PDF (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp *.pdf)")
+        if not p:
+            return
+        self.settings.last_dir = str(Path(p).parent)
+        prog = QProgressDialog("楽譜を読み取っています…（1ページ数秒〜1分）", "やめる", 0, 100, self)
+        prog.setWindowModality(Qt.WindowModal)
+        prog.setMinimumDuration(0)
+        prog.setValue(0)
+
+        def done(song):
+            prog.close()
+            self.load_song(song, None)
+            self.dirty = True
+            self._update_title()
+            n = sum(len(t.notes) for t in song.tracks)
+            self.statusBar().showMessage(
+                f"{n} 個の音符を読み取りました。間違いは、ピアノロールで直してください（再生して確かめられます）", 12000)
+
+        w = workers.start(self, lambda progress=None, cancel=None: omr.recognize(p, progress, cancel),
+                          on_done=done,
+                          on_fail=lambda m: (prog.close(), m and QMessageBox.warning(self, "読み取れません", m)),
+                          on_progress=lambda f: prog.setValue(int(f * 100)))
+        prog.canceled.connect(w.cancel.set)
 
     def separate_dialog(self):
         from .separate_dlg import SeparateDialog

@@ -90,6 +90,16 @@ def selftest(out: str) -> int:
         check("楽器分離の部品（onnxruntime）", "CPUExecutionProvider" in ort.get_available_providers())
     except Exception as e:
         check("楽器分離の部品（onnxruntime）", False, str(e))
+    try:
+        from PySide6.QtWidgets import QApplication
+        from .engine import omr
+        QApplication.instance() or QApplication([])
+        png = omr.render_score_png(demo_song(), str(outd / "omr_in.png"))
+        rs = omr.recognize(png)
+        check("写真の楽譜を読む（OMR）", sum(len(t.notes) for t in rs.tracks) >= 8,
+              str(sum(len(t.notes) for t in rs.tracks)))
+    except Exception as e:
+        check("写真の楽譜を読む（OMR）", False, f"{type(e).__name__}: {e}")
     devs = audio.list_output_devices()
     say("出力デバイス: " + ", ".join(f"{d['name']} [{d['api']}]" for d in devs[:12]))
 
