@@ -192,6 +192,8 @@ class PianoRoll(QWidget):
                 if r.width() > 26 and self.key_h >= 12:
                     p.setPen(QColor("#10131A"))
                     lab = DRUM_NOTES.get(nt.pitch, note_label(nt.pitch)) if drum else note_label(nt.pitch)
+                    if nt.lyric:
+                        lab = nt.lyric
                     p.drawText(r.adjusted(4, 0, -2, 0), Qt.AlignVCenter | Qt.AlignLeft, lab)
             p.setRenderHint(QPainter.Antialiasing, False)
         # ステップ入力カーソル

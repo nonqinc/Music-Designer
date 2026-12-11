@@ -72,6 +72,14 @@ def selftest(out: str) -> int:
     n0 = len(s4.tracks)
     ai_engine.apply_actions(s4, acts)
     check("AI 編集の解析と適用", msg == "ok" and s4.tempo == 90 and len(s4.tracks) == n0 + 1)
+    from .engine import voicevox as vv
+    from .engine.model import Note, Track
+    check("歌詞の読み（漢字→かな→モーラ）", "".join(vv.split_moras("夜空の星よ")) == "ヨゾラノホシヨ",
+          "".join(vv.split_moras("夜空の星よ")))
+    vt = Track(voice=1)
+    vt.notes = [Note(0, 1, 60), Note(1, 1, 62)]
+    vv.assign_lyrics(vt, "きゃ")
+    check("歌声の楽譜づくり", vv.build_chunks(demo_song(), vt)[0]["notes"][1]["lyric"] == "キャ")
     devs = audio.list_output_devices()
     say("出力デバイス: " + ", ".join(f"{d['name']} [{d['api']}]" for d in devs[:12]))
 

@@ -86,11 +86,15 @@ def render_song(song: Song, sf2: str, sr: int = 48000,
         syn.all_off()
         audible = set(id(t) for t in song.audible_tracks())
         sel: list[tuple[int, Track]] = []
+        voices: list[Track] = []
         for i, t in enumerate(song.tracks[:MAX_CHANNELS]):
             if only_track is not None:
                 if i != only_track:
                     continue
             elif id(t) not in audible:
+                continue
+            if t.voice:
+                voices.append(t)        # 歌声は VOICEVOX で別に作って重ねる
                 continue
             sel.append((i, t))
             configure_channel(syn, i, t)
@@ -118,6 +122,14 @@ def render_song(song: Song, sf2: str, sr: int = 48000,
             if progress and (pos // CH) % 32 == 0:
                 progress(pos / total)
         syn.all_off()
+    if voices:
+        from .voicevox import service
+        for k, vt in enumerate(voices):
+            v = service.render_track(song, vt, sr, cancel=cancel,
+                                     progress=(lambda f, k=k: progress((k + f) / len(voices))) if progress else None)
+            if len(v) > len(out):
+                out = np.concatenate([out, np.zeros((len(v) - len(out) + int(0.5 * sr), 2), np.float32)])
+            out[:len(v)] += v
     if progress:
         progress(1.0)
     if normalize:

@@ -96,11 +96,12 @@ class Synth:
     """1 インスタンス = 1 サンプルレート。チャンネル数は最大 256。"""
 
     def __init__(self, sf2_path: str, sample_rate: int = 48000, channels: int = 64,
-                 reverb: bool = True, chorus: bool = True):
+                 reverb: bool = True, chorus: bool = False):
         L = load_library()
         self.L = L
         self.sample_rate = int(sample_rate)
         self.channels = int(channels)
+        self.frames_written = 0
         self.settings = L.new_fluid_settings()
         L.fluid_settings_setnum(self.settings, b"synth.sample-rate", float(sample_rate))
         L.fluid_settings_setint(self.settings, b"synth.midi-channels", self.channels)
@@ -151,8 +152,14 @@ class Synth:
         for ch in range(self.channels):
             self.L.fluid_synth_all_sounds_off(self.synth, ch)
 
+    BLOCK = 64   # FluidSynth の内部処理単位
+
     def reset(self):
+        """初期状態に戻し、内部ブロックの位置も揃える（毎回同じ音が出るように）。"""
         self.L.fluid_synth_system_reset(self.synth)
+        pad = (-self.frames_written) % self.BLOCK
+        if pad:
+            self.render(pad)
 
     def preset_name(self, bank: int, program: int) -> str | None:
         try:
@@ -170,6 +177,7 @@ class Synth:
         out = np.zeros((frames, 2), dtype=np.float32)
         if frames <= 0:
             return out
+        self.frames_written += frames
         ptr = out.ctypes.data
         self.L.fluid_synth_write_float(self.synth, frames, ptr, 0, 2, ptr, 1, 2)
         return out

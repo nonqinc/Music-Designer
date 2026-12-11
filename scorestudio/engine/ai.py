@@ -159,6 +159,9 @@ def song_context(song: Song, current_track: int = 0, note_limit: int = CONTEXT_N
         d = {"index": i, "name": t.name, "instrument": instrument_name(t.program, t.drum),
              "program": t.program, "drum": t.drum, "volume": round(t.volume, 2), "pan": round(t.pan, 2),
              "mute": t.mute, "solo": t.solo, "note_count": len(t.notes)}
+        if t.voice:
+            d["singing_voice"] = t.voice_name or True
+            d["lyrics"] = "".join(n.lyric for n in sorted(t.notes, key=lambda n: n.start) if n.lyric)
         if t.notes:
             ps = [n.pitch for n in t.notes]
             d["range"] = [pitch_str(min(ps), t.drum), pitch_str(max(ps), t.drum)]
@@ -207,6 +210,7 @@ SYSTEM_PROMPT = """あなたは作曲アプリ「Music Designer」に常駐す�
 {"type":"add_notes","track":1,"notes":[...]}
 {"type":"remove_notes","track":1,"from_beat":0,"to_beat":8,"pitch_min":60,"pitch_max":72}   ← 範囲・音域は省略可
 {"type":"delete_track","track":2}
+{"type":"set_lyrics","track":1,"text":"きらきらひかる おそらのほしよ"}   ← 歌声トラック(singing_voice がある track)専用。歌詞を音符に 1 音ずつ順番に割り当てる
 track は曲データの index。新規に追加した直後のトラックを同じ返答内で編集したい場合は add_track に notes を含めてください。
 
 # 作曲のルール
@@ -215,6 +219,8 @@ track は曲データの index。新規に追加した直後のトラックを�
 - 伴奏は和音を同時発音（同じ開始拍に複数音）で表現。ベースは根音中心、ドラムは 4 つ打ちや 8 ビートなど定番から。
 - ベロシティは 60〜110 で強弱を付ける。同じ音高が重ならないようにする。
 - 1 回の返答で出す音符の合計は 800 個程度までにする（長い曲は区切って作り、続きを作るか聞く）。
+- 歌声トラック（singing_voice）には、メロディの音符を置いたうえで set_lyrics で歌詞を付ける。歌詞はひらがな（漢字も可）で、
+  1 音符 = 1 音（「きゃ」「しゅ」は 1 音）。歌詞の音数とメロディの音符数を合わせる。歌声トラックは add_track では作れない（ユーザーが追加する）。
 - 既存のトラックはユーザーが明示しない限り消さない。依頼の範囲だけを変更する。
 - 曖昧な依頼（例:「いい感じにして」）は、無難な解釈で実行し、message で何をしたか伝える。判断材料が全く足りない時だけ、actions を空にして質問する。
 - message は日本語で、専門用語は噛み砕く。長くしない。
@@ -362,6 +368,15 @@ def apply_actions(song: Song, actions: list[dict]) -> tuple[list[str], list[str]
                 t.notes = [n for n in t.notes
                            if not (lo <= n.start < hi and pl <= n.pitch <= ph)]
                 log.append(f"「{t.name}」の {before - len(t.notes)} 音を削除")
+            elif typ == "set_lyrics":
+                t = _track(song, a)
+                if not t.voice:
+                    raise ValueError(f"「{t.name}」は歌声トラックではありません")
+                from . import voicevox
+                used, extra = voicevox.assign_lyrics(t, str(a.get("text", "")))
+                log.append(f"「{t.name}」に歌詞を設定（{used}音）")
+                if extra:
+                    errs.append(f"歌詞が {extra} 音分あまりました（音符が足りません）")
             elif typ == "delete_track":
                 _track(song, a)
                 deletes.append(int(a["track"]))

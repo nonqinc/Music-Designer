@@ -8,6 +8,7 @@ root = Path(SPECPATH)
 
 datas = [(str(root / "assets"), "assets")]
 datas += collect_data_files("verovio")
+datas += collect_data_files("pykakasi")
 # music21: コーパス（大容量の曲データ）は除外
 datas += [d for d in collect_data_files("music21") if "corpus" not in d[0].replace("\\", "/")]
 
@@ -20,6 +21,7 @@ if fs_bin.is_dir():
 binaries += collect_dynamic_libs("lameenc")
 
 hidden = collect_submodules("music21", filter=lambda n: ".corpus" not in n and ".test" not in n)
+hidden += collect_submodules("pykakasi")
 hidden += ["scipy.signal", "lameenc", "soundfile", "sounddevice", "mido", "verovio"]
 
 a = Analysis(

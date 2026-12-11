@@ -22,6 +22,7 @@ class TrackRow(QFrame):
     live_changed = Signal()       # 音量・定位など（再レンダリング用）
     pick_instrument = Signal(int)
     delete = Signal(int)
+    edit_lyrics = Signal(int)
 
     def __init__(self, idx: int, song: Song, parent=None):
         super().__init__(parent)
@@ -66,6 +67,11 @@ class TrackRow(QFrame):
         self.inst.setStyleSheet("text-align: left;")
         self.inst.clicked.connect(lambda: self.pick_instrument.emit(self.idx))
         lay.addWidget(self.inst)
+        self.lyr = QPushButton("📝 歌詞を入れる")
+        self.lyr.setToolTip("この歌声に歌わせる歌詞を入力")
+        self.lyr.clicked.connect(lambda: self.edit_lyrics.emit(self.idx))
+        self.lyr.setVisible(bool(t.voice))
+        lay.addWidget(self.lyr)
 
         vol = QHBoxLayout()
         vol.addWidget(QLabel("音量"))
@@ -150,6 +156,7 @@ class TrackPanel(QWidget):
     live_changed = Signal()
     pick_instrument = Signal(int)
     delete = Signal(int)
+    edit_lyrics = Signal(int)
     add = Signal()
 
     def __init__(self, parent=None):
@@ -192,6 +199,7 @@ class TrackPanel(QWidget):
             r.live_changed.connect(self.live_changed)
             r.pick_instrument.connect(self.pick_instrument)
             r.delete.connect(self.delete)
+            r.edit_lyrics.connect(self.edit_lyrics)
             self.vl.insertWidget(self.vl.count() - 1, r)
             self.rows.append(r)
         self.current = max(0, min(current, len(self.rows) - 1))

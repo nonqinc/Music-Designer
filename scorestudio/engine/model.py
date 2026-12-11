@@ -17,6 +17,7 @@ class Note:
     length: float         # 拍
     pitch: int            # MIDI ノート番号
     velocity: int = 96
+    lyric: str = ""       # 歌詞（1 モーラ。歌声トラックで使用）
 
     @property
     def end(self) -> float:
@@ -33,6 +34,8 @@ class Track:
     mute: bool = False
     solo: bool = False
     reverb: float = 0.3   # 0.0-1.0
+    voice: int = 0        # 0=楽器で再生 / >0=VOICEVOX の歌い手（スタイルID）で歌わせる
+    voice_name: str = ""  # 例「ずんだもん（ソング）」。クレジット表記用
     notes: list[Note] = field(default_factory=list)
 
     def sort(self):
@@ -40,6 +43,8 @@ class Track:
 
     @property
     def display_instrument(self) -> str:
+        if self.voice:
+            return "歌声：" + (self.voice_name or f"VOICEVOX {self.voice}")
         return instrument_name(self.program, self.drum)
 
 

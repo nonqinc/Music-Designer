@@ -63,6 +63,11 @@ def song_to_stream(song: Song, include_drums: bool = True):
                 objs = [_spell(x, song.key) for x in ps]
                 el = note.Note(objs[0]) if len(objs) == 1 else chord.Chord(objs)
             el.quarterLength = ln
+            if not t.drum:
+                lyr = next((n.lyric for n in sorted(t.notes, key=lambda n: -n.pitch)
+                            if _q(n.start) == s and n.lyric), "")
+                if lyr:
+                    el.addLyric(lyr)
             p.insert(s, el)
         p.makeRests(fillGaps=True, inPlace=True, timeRangeFromBarDuration=False)
         sc.insert(0, p)

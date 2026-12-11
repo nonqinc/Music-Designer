@@ -17,7 +17,8 @@ from ..engine.model import Song, Track, Note, demo_song
 from ..engine.render import render_song
 from ..engine import export as ex
 from . import workers
-from .dialogs import InstrumentDialog, SettingsDialog, ExportDialog
+from .dialogs import InstrumentDialog, SettingsDialog, ExportDialog, LyricsDialog
+from ..engine import voicevox
 from .aipanel import AiPanel, AiSettingsDialog
 from .keyboard import Keyboard
 from .pianoroll import PianoRollPanel
@@ -64,6 +65,7 @@ class MainWindow(QMainWindow):
         self.engine: audio.AudioEngine | None = None
         self._step_chord_start = None
         self.sf2 = self.settings.resolve_soundfont()
+        self._configure_voicevox()
 
         self.setWindowTitle(APP_TITLE)
         self.resize(1360, 860)
@@ -139,6 +141,7 @@ class MainWindow(QMainWindow):
         self.tracks.live_changed.connect(self._live_changed)
         self.tracks.pick_instrument.connect(self.pick_instrument)
         self.tracks.delete.connect(self.delete_track)
+        self.tracks.edit_lyrics.connect(self.edit_lyrics)
         self.tracks.add.connect(self.add_track)
         split.addWidget(self.tracks)
 
@@ -372,12 +375,18 @@ class MainWindow(QMainWindow):
         dlg = InstrumentDialog(0, False, self._preview_instrument, self)
         if dlg.exec():
             from ..engine.instruments import instrument_name
-            t = Track(name=instrument_name(dlg.program, dlg.drum), program=dlg.program, drum=dlg.drum)
+            if dlg.is_voice and dlg.voice:
+                vid, label = dlg.voice
+                t = Track(name=label.split("（")[0], program=0, voice=vid, voice_name=label, reverb=0.0)
+            else:
+                t = Track(name=instrument_name(dlg.program, dlg.drum), program=dlg.program, drum=dlg.drum)
             self.song.tracks.append(t)
             self.commit("楽器を追加")
             self.tracks.set_song(self.song, len(self.song.tracks) - 1)
             self.select_track(len(self.song.tracks) - 1)
-            self.roll.center_on_pitch(40 if dlg.drum else 60)
+            self.roll.center_on_pitch(40 if dlg.drum else 66 if t.voice else 60)
+            if t.voice:
+                self.statusBar().showMessage("歌声トラックを追加しました。メロディの音符を置いて「📝 歌詞を入れる」を押してください", 8000)
         self._apply_live_track()
 
     def delete_track(self, i: int):
@@ -392,16 +401,44 @@ class MainWindow(QMainWindow):
     def pick_instrument(self, i: int):
         t = self.song.tracks[i]
         dlg = InstrumentDialog(t.program, t.drum, self._preview_instrument, self)
-        if dlg.exec() and (dlg.program, dlg.drum) != (t.program, t.drum):
+        if dlg.exec():
             from ..engine.instruments import instrument_name, GM_JA, DRUM_KITS
-            old_default = t.name in GM_JA or t.name in DRUM_KITS.values()
-            t.program, t.drum = dlg.program, dlg.drum
-            if old_default:
-                t.name = instrument_name(t.program, t.drum)
-            self.commit("楽器を変更")
-            self.tracks.set_song(self.song, i)
-            self.roll.update()
+            old_default = (t.name in GM_JA or t.name in DRUM_KITS.values()
+                           or (t.voice_name and t.name == t.voice_name.split("（")[0]))
+            changed = False
+            if dlg.is_voice and dlg.voice:
+                if t.voice != dlg.voice[0]:
+                    t.voice, t.voice_name = dlg.voice
+                    t.drum = False
+                    if old_default:
+                        t.name = t.voice_name.split("（")[0]
+                    changed = True
+            elif (dlg.program, dlg.drum, 0) != (t.program, t.drum, t.voice):
+                t.program, t.drum, t.voice, t.voice_name = dlg.program, dlg.drum, 0, ""
+                if old_default:
+                    t.name = instrument_name(t.program, t.drum)
+                changed = True
+            if changed:
+                self.commit("楽器を変更")
+                self.tracks.set_song(self.song, i)
+                self.roll.update()
         self._apply_live_track()
+
+    def edit_lyrics(self, i: int):
+        t = self.song.tracks[i]
+        if not voicevox.melody_notes(t):
+            QMessageBox.information(self, "歌詞", "先にメロディの音符を置いてください。")
+            return
+        dlg = LyricsDialog(t, self)
+        if dlg.exec():
+            used, extra = voicevox.assign_lyrics(t, dlg.text())
+            self.commit("歌詞を設定")
+            self.roll.update()
+            self._invalidate()
+            msg = f"歌詞を {used} 音に割り当てました"
+            if extra:
+                msg += f"（歌詞が {extra} 音分あまりました）"
+            self.statusBar().showMessage(msg, 6000)
 
     def clear_track(self):
         t = self.roll.cur_track()
@@ -505,6 +542,10 @@ class MainWindow(QMainWindow):
         self.audio_l.setText(f"🔊 {self.settings.sample_rate/1000:g}kHz  {Path(self.sf2).stem}")
         self._apply_live_track()
         return None
+
+    def _configure_voicevox(self):
+        voicevox.service.configure(self.settings.voicevox_url, self.settings.voicevox_exe,
+                                   self.settings.voicevox_teacher)
 
     def _apply_live_track(self):
         t = self.roll.cur_track()
@@ -759,7 +800,12 @@ class MainWindow(QMainWindow):
         prog.canceled.connect(w.cancel.set)
 
     def _exported(self, files):
-        QMessageBox.information(self, "書き出し完了", "書き出しました:\n" + "\n".join(Path(f).name for f in files))
+        msg = "書き出しました:\n" + "\n".join(Path(f).name for f in files)
+        cr = voicevox.credits(self.song)
+        if cr and any(f.lower().endswith((".wav", ".mp3")) for f in files):
+            msg += ("\n\n歌声（VOICEVOX）を使っています。公開するときは、次のクレジット表記が必要です：\n"
+                    + "\n".join(cr) + "\n（各キャラクターの利用規約もご確認ください）")
+        QMessageBox.information(self, "書き出し完了", msg)
 
     # ================= 設定 =================
     def open_settings(self):
@@ -773,6 +819,7 @@ class MainWindow(QMainWindow):
         if new != old or not self.engine or self.engine.error:
             self.start_audio()
             self._cache_key = None
+        self._configure_voicevox()
         self.settings.save()
 
     def _test_tone(self):
@@ -862,6 +909,7 @@ class MainWindow(QMainWindow):
             self.engine.stop_stream()
         self.settings.save()
         workers.shutdown()
+        voicevox.service.shutdown()
         e.accept()
 
 

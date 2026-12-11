@@ -65,6 +65,9 @@ class Settings:
     ai_keys: dict = field(default_factory=dict)     # {"claude": "...", ...}（この PC の設定フォルダにのみ保存）
     ai_models: dict = field(default_factory=dict)   # {"claude": "claude-sonnet-5-5", ...}
     ai_panel: bool = True
+    voicevox_url: str = "http://127.0.0.1:50021"
+    voicevox_exe: str = ""        # run.exe の場所（空=自動で探す）
+    voicevox_teacher: int = 0     # 音程ガイド用スタイルID（0=自動）
 
     @classmethod
     def load(cls) -> "Settings":
