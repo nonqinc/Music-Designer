@@ -68,6 +68,8 @@ class Settings:
     voicevox_url: str = "http://127.0.0.1:50021"
     voicevox_exe: str = ""        # run.exe の場所（空=自動で探す）
     voicevox_teacher: int = 0     # 音程ガイド用スタイルID（0=自動）
+    midi_in: str = ""             # MIDIキーボード（空=使わない）
+    mic_name: str = ""            # 録音に使うマイク（空=既定）
 
     @classmethod
     def load(cls) -> "Settings":

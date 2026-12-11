@@ -80,6 +80,11 @@ def selftest(out: str) -> int:
     vt.notes = [Note(0, 1, 60), Note(1, 1, 62)]
     vv.assign_lyrics(vt, "きゃ")
     check("歌声の楽譜づくり", vv.build_chunks(demo_song(), vt)[0]["notes"][1]["lyric"] == "キャ")
+    from .engine import transcribe as tr
+    import numpy as np
+    t_ = np.arange(int(1.0 * tr.SR)) / tr.SR
+    nn, _ = tr.analyze((np.sin(2 * np.pi * 440 * t_) * 0.5).astype("float32"), tr.SR, "mono", 120)
+    check("鼻歌の音高解析", len(nn) == 1 and nn[0].pitch == 69, str([(n.pitch, n.length) for n in nn]))
     devs = audio.list_output_devices()
     say("出力デバイス: " + ", ".join(f"{d['name']} [{d['api']}]" for d in devs[:12]))
 

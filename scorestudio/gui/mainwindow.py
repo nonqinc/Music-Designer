@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QDockWidget, QMainWindow, QWidget, QVBoxLayout, Q
                                QMessageBox, QProgressDialog, QApplication, QSizePolicy, QInputDialog)
 
 from ..config import APP_TITLE, VERSION, Settings
+from ..engine import midiin
 from ..engine import audio
 from ..engine.model import Song, Track, Note, demo_song
 from ..engine.render import render_song
@@ -72,6 +73,10 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._build_menu()
         self.load_song(self.song)
+        self.midi = midiin.MidiIn(self)
+        self.midi.note.connect(self._midi_live)
+        if self.settings.midi_in:
+            self.midi.open(self.settings.midi_in)
         self.start_audio()
 
         self.timer = QTimer(self)
@@ -253,8 +258,8 @@ class MainWindow(QMainWindow):
         self._act(e, "選択中の音符を削除", lambda: self._roll_key(Qt.Key_Delete))
         self._act(e, "この楽器の音符をすべて削除", self.clear_track)
         imp = mb.addMenu("読み取り")
+        self._act(imp, "鼻歌・マイク・MIDIキーボード・音声ファイルから作る…", self.record_dialog, "Ctrl+R")
         for t in ("写真・PDF の楽譜から作る（次の段階で対応）",
-                  "鼻歌・マイクから作る（次の段階で対応）",
                   "音楽ファイルを楽器別に分ける（次の段階で対応）"):
             a = imp.addAction(t)
             a.setEnabled(False)
@@ -467,6 +472,37 @@ class MainWindow(QMainWindow):
     def _octave(self, d):
         self.kbd.set_octave(self.kbd.base_octave + d)
         self.settings.octave = self.kbd.base_octave
+
+    # ---- MIDIキーボード・録音 ----
+    def open_midi(self, name: str) -> str:
+        err = self.midi.open(name) if name else ""
+        if not err:
+            self.settings.midi_in = name
+        return err
+
+    def _midi_live(self, on, pitch, vel, t):
+        if on:
+            self.kbd.press(pitch)
+        else:
+            self.kbd.release(pitch)
+
+    def record_dialog(self):
+        from .record import RecordDialog
+        dlg = RecordDialog(self)
+        if dlg.exec() and dlg.notes:
+            from ..engine.instruments import instrument_name
+            t = Track(name="録音メロディ" if dlg.mode.currentIndex() == 0 else "録音ピアノ", program=0)
+            t.notes = dlg.notes
+            if dlg.set_tempo:
+                self.song.tempo = dlg.tempo
+                self._sync_header()
+            self.song.tracks.append(t)
+            self.commit("録音から作成")
+            self.tracks.set_song(self.song, len(self.song.tracks) - 1)
+            self.select_track(len(self.song.tracks) - 1)
+            self.roll.center_on_pitch(int(sum(n.pitch for n in t.notes) / len(t.notes)))
+            self.statusBar().showMessage("録音から楽譜を作りました。楽器の変更や音符の手直しができます", 8000)
+            self._apply_live_track()
 
     def _kbd_on(self, pitch):
         self._live_on(pitch, 100)
@@ -907,6 +943,7 @@ class MainWindow(QMainWindow):
         self.stop()
         if self.engine:
             self.engine.stop_stream()
+        self.midi.close()
         self.settings.save()
         workers.shutdown()
         voicevox.service.shutdown()

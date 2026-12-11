@@ -22,7 +22,7 @@ binaries += collect_dynamic_libs("lameenc")
 
 hidden = collect_submodules("music21", filter=lambda n: ".corpus" not in n and ".test" not in n)
 hidden += collect_submodules("pykakasi")
-hidden += ["scipy.signal", "lameenc", "soundfile", "sounddevice", "mido", "verovio"]
+hidden += ["scipy.signal", "lameenc", "soundfile", "sounddevice", "mido", "verovio", "mido.backends.rtmidi", "rtmidi"]
 
 a = Analysis(
     ["main.py"],
