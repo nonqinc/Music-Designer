@@ -18,6 +18,9 @@ class Note:
     pitch: int            # MIDI ノート番号
     velocity: int = 96
     lyric: str = ""       # 歌詞（1 モーラ。歌声トラックで使用）
+    voice: int = 1        # 声部（1=上・2=下）。楽譜で同じ段に 2 つの旋律を書くとき
+    staff: int = 0        # 大譜表のどちらの段か（0=自動 / 1=上 / 2=下）
+    spell: int = 0        # 表記（0=自動 / 1=♯で書く / -1=♭で書く）
 
     @property
     def end(self) -> float:
@@ -36,6 +39,7 @@ class Track:
     reverb: float = 0.3   # 0.0-1.0
     voice: int = 0        # 0=楽器で再生 / >0=VOICEVOX の歌い手（スタイルID）で歌わせる
     voice_name: str = ""  # 例「ずんだもん（ソング）」。クレジット表記用
+    clef: str = "auto"    # 音部記号: auto / treble / bass / grand(大譜表) / alto / tenor / treble8(ギター)
     notes: list[Note] = field(default_factory=list)
 
     def sort(self):
@@ -97,7 +101,8 @@ class Song:
     def from_dict(cls, d: dict) -> "Song":
         tracks = []
         for td in d.get("tracks", []):
-            notes = [Note(**nd) for nd in td.get("notes", [])]
+            notes = [Note(**{k: v for k, v in nd.items() if k in Note.__dataclass_fields__})
+                     for nd in td.get("notes", [])]
             td = {k: v for k, v in td.items() if k != "notes" and k in Track.__dataclass_fields__}
             tracks.append(Track(**td, notes=notes))
         kw = {k: v for k, v in d.items() if k in cls.__dataclass_fields__ and k != "tracks"}

@@ -23,7 +23,7 @@ from ..engine import voicevox
 from .aipanel import AiPanel, AiSettingsDialog
 from .keyboard import Keyboard
 from .pianoroll import PianoRollPanel
-from .scoreview import ScoreView
+from .scoreedit import ScoreEditor
 from .tracks import TrackPanel
 
 NOTE_LENGTHS = [("𝅝 全", 4.0), ("𝅗𝅥 2分", 2.0), ("♩ 4分", 1.0), ("♪ 8分", 0.5), ("𝅘𝅥𝅯 16分", 0.25)]
@@ -73,6 +73,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._build_menu()
         self.load_song(self.song)
+        self._warm_up()
         self.midi = midiin.MidiIn(self)
         self.midi.note.connect(self._midi_live)
         if self.settings.midi_in:
@@ -182,7 +183,9 @@ class MainWindow(QMainWindow):
         self.hint = QLabel("クリック＝音符を置く ／ ドラッグ＝移動・長さ ／ 右クリック＝消す ／ Ctrl+ホイール＝拡大")
         self.hint.setObjectName("hint")
         ib.addWidget(self.hint)
-        rl.addLayout(ib)
+        self.input_bar = QWidget()
+        self.input_bar.setLayout(ib)
+        rl.addWidget(self.input_bar)
 
         self.tabs = QTabWidget()
         self.roll_panel = PianoRollPanel()
@@ -192,8 +195,12 @@ class MainWindow(QMainWindow):
         self.roll.preview_on.connect(lambda p: self._live_on(p, 100))
         self.roll.preview_off.connect(self._live_off)
         self.tabs.addTab(self.roll_panel, "🎹 かんたん入力（ピアノロール）")
-        self.score = ScoreView()
-        self.tabs.addTab(self.score, "🎼 楽譜")
+        self.score = ScoreEditor(self)
+        self.score.edited.connect(self._score_edited)
+        self.score.preview.connect(self._score_preview)
+        self.score.status.connect(lambda m: self.statusBar().showMessage(m, 4000))
+        self.score.track_picked.connect(self._score_track)
+        self.tabs.addTab(self.score, "🎼 五線譜（見る・直す）")
         self.tabs.currentChanged.connect(self._tab)
         rl.addWidget(self.tabs, 1)
 
@@ -757,6 +764,8 @@ class MainWindow(QMainWindow):
             self.roll.playhead = b
             self.roll.ensure_beat_visible(b)
             self.roll.update()
+            if self.tabs.currentWidget() is self.score:
+                self.score.set_playhead(b)
         elif self.play_b.text() != "▶ 再生" and not (self.engine and self.engine.playing):
             self.play_b.setText("▶ 再生")
         b = self.roll.playhead
@@ -768,24 +777,41 @@ class MainWindow(QMainWindow):
 
     # ================= 楽譜タブ =================
     def _tab(self, i):
+        self.input_bar.setVisible(self.tabs.widget(i) is not self.score)
         if self.tabs.widget(i) is self.score and getattr(self, "_score_dirty", True):
             self.refresh_score()
 
     def refresh_score(self):
-        from ..engine.notation import render_svg_pages, svg_for_qt
-        if not any(t.notes for t in self.song.tracks):
-            self.score.show_message("まだ音符がありません。「かんたん入力」タブで音符を置いてください。")
-            return
         self._score_dirty = False
-        self.score.show_message("楽譜を作っています…")
-        song = self.song.clone()
-        width = self.score.page_width()
+        if not self.song.tracks:
+            self.score.show_message("楽器がありません。「＋ 楽器を追加」で追加してください。")
+            return
+        self.score.refresh()
 
+    def _warm_up(self):
+        """楽譜用の部品（music21 / Verovio）は読み込みが重いので、起動後に裏で先に読んでおく。"""
         def job(progress=None, cancel=None):
-            return [svg_for_qt(s) for s in render_svg_pages(song, width)]
+            import music21  # noqa: F401
+            import verovio  # noqa: F401
+            from ..engine import notation  # noqa: F401
+            return True
+        workers.start(self, job)
 
-        workers.start(self, job, on_done=self.score.set_svgs,
-                      on_fail=lambda m: self.score.show_message("楽譜を作れませんでした\n" + m))
+    def _score_edited(self, text: str):
+        self.commit(text)
+        self.roll.update()
+        self.score.refresh()
+
+    def _score_track(self, ti: int):
+        if ti != self.tracks.current and 0 <= ti < len(self.song.tracks):
+            self.tracks.select(ti)
+
+    def _score_preview(self, ti: int, pitch: int):
+        if not self.engine or not (0 <= ti < len(self.song.tracks)):
+            return
+        self.engine.set_live_track(self.song.tracks[ti])
+        self.engine.note_on(pitch, 100)
+        QTimer.singleShot(380, lambda p=pitch: self.engine and self.engine.note_off(p))
 
     # ================= ファイル =================
     def maybe_save(self) -> bool:

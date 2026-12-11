@@ -91,6 +91,18 @@ def selftest(out: str) -> int:
     except Exception as e:
         check("楽器分離の部品（onnxruntime）", False, str(e))
     try:
+        from .engine import notation as _n, scorelayout as _l
+        from .engine.model import Note as _N
+        d2 = demo_song()
+        d2.tracks[0].notes += [_N(16 + i / 3, 1 / 3, 72 + 2 * i) for i in range(3)]
+        pg, im, sl = _n.render_editor(d2, 1400)
+        lay = _l.parse(pg[0])
+        check("五線譜エディタ（位置の読み取り）",
+              lay.nmeasures >= 5 and len(lay.elems) > 100 and all(v["notes"] for v in im.values() if v["kind"] == "note"),
+              f"{lay.nmeasures}小節/{len(lay.elems)}要素")
+    except Exception as e:
+        check("五線譜エディタ（位置の読み取り）", False, f"{type(e).__name__}: {e}")
+    try:
         from PySide6.QtWidgets import QApplication
         from .engine import omr
         QApplication.instance() or QApplication([])
@@ -117,12 +129,12 @@ def selftest(out: str) -> int:
     w.refresh_score()
     import time
     t0 = time.time()
-    while time.time() - t0 < 20 and not w.score.pages:
+    while time.time() - t0 < 60 and not w.score.canvas.pages:
         app.processEvents()
         time.sleep(0.05)
     for _ in range(30):
         app.processEvents()
-    check("楽譜タブ表示", len(w.score.pages) >= 1)
+    check("楽譜タブ表示", len(w.score.canvas.pages) >= 1)
     w.grab().save(str(outd / "screenshot_score.png"))
     w.dirty = False
     w.close()
