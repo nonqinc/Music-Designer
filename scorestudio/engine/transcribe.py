@@ -87,7 +87,12 @@ def yin_track(x: np.ndarray, sr: int = SR, fmin: float = 70.0, fmax: float = 110
             den = a - 2 * b + g
             if abs(den) > 1e-12:
                 t = t + 0.5 * (a - g) / den
-        midi[i] = 69 + 12 * np.log2(sr / t / 440.0)
+        if not np.isfinite(t) or t < 2:          # 補間が外れた（ノイズ・極端な波形）フレームは無声扱い
+            continue
+        mv = 69 + 12 * np.log2(sr / t / 440.0)
+        if not np.isfinite(mv):
+            continue
+        midi[i] = mv
         voiced[i] = True
     return midi, voiced, rms
 

@@ -240,43 +240,64 @@ def _cl(x):
     return np.clip(x, -50, 50)
 
 
-def decay_of(x: np.ndarray, onsets: list[float], sr: int = T.SR) -> float | None:
-    """音の頭から 0.3 秒後に、どれだけ音が残っているか（0=すぐ消える〜1=伸びる）。"""
+def envelope_feats(x: np.ndarray, sr: int = T.SR) -> tuple[float, float] | None:
+    """音声そのものから (立ち上がりの速さ[秒], 0.3 秒後に残る音の割合) を測る。音符の検出結果に頼らない。"""
     hop = 256
     n = len(x) // hop
-    if n < 4:
+    if n < 8:
         return None
-    rms = np.sqrt((x[: n * hop].reshape(n, hop) ** 2).mean(axis=1))
+    rms = np.sqrt((x[: n * hop].reshape(n, hop) ** 2).mean(axis=1)) + 1e-9
+    db = 20 * np.log10(rms)
     fps = sr / hop
-    ons = sorted(set(round(o, 2) for o in onsets))
-    vals = []
-    for k, o in enumerate(ons):
-        nxt = ons[k + 1] if k + 1 < len(ons) else o + 9
-        if nxt - o < 0.4:
+    flux = np.maximum(np.diff(db, prepend=db[0]), 0)
+    thr = max(3.0, np.percentile(flux, 95))
+    ons, last = [], -999
+    for i in range(1, n - 1):
+        if flux[i] >= thr and flux[i] >= flux[i - 1] and flux[i] >= flux[i + 1] and i - last > 0.15 * fps \
+                and db[i] > db.max() - 30:
+            ons.append(i)
+            last = i
+    att, sus = [], []
+    for k, i in enumerate(ons):
+        nxt = ons[k + 1] if k + 1 < len(ons) else n
+        if (nxt - i) / fps < 0.45:
             continue
-        i0 = int(o * fps)
-        a = rms[i0:i0 + max(1, int(0.1 * fps))]
-        b = rms[i0 + int(0.25 * fps):i0 + int(0.35 * fps)]
-        if len(a) and len(b) and a.max() > 1e-5:
-            vals.append(float(min(1.5, b.mean() / a.max())))
-    return float(np.median(vals)) if vals else None
+        w = rms[i:i + int(0.3 * fps)]
+        if not len(w):
+            continue
+        pk = int(np.argmax(w))
+        att.append(pk / fps)
+        b = rms[i + pk + int(0.25 * fps): i + pk + int(0.35 * fps)]
+        if len(b):
+            sus.append(float(min(1.2, b.mean() / w[pk])))
+    if not sus:
+        return None
+    return float(np.median(att)), float(np.median(sus))
 
 
-_DECAY_CACHE: dict = {}
+_ENV_CACHE: dict = {}
 
 
-def _cand_decay(prog: int, pitch: int, sf2: str, sr: int) -> float | None:
+def _cand_env(prog: int, pitch: int, sf2: str, sr: int):
     from .render import render_song
     from .model import Song
     key = (prog, pitch, sf2, sr)
-    if key not in _DECAY_CACHE:
+    if key not in _ENV_CACHE:
         sg = Song(tempo=60.0)
         tr = Track(program=prog, reverb=0.0, volume=1.0)
-        tr.notes = [Note(i * 1.0, 0.95, pitch, 96) for i in range(4)]
+        tr.notes = [Note(i * 1.0, 0.95, pitch + (0, 2, 4, 5)[i], 96) for i in range(4)]
         sg.tracks = [tr]
         y = render_song(sg, sf2, sr, normalize=False).mean(axis=1)
-        _DECAY_CACHE[key] = decay_of(y / (np.abs(y).max() + 1e-9), [0, 1, 2, 3], sr)
-    return _DECAY_CACHE[key]
+        _ENV_CACHE[key] = envelope_feats(y / (np.abs(y).max() + 1e-9), sr)
+    return _ENV_CACHE[key]
+
+
+def _ltas(m: np.ndarray) -> np.ndarray:
+    """よく鳴っている部分のスペクトルの形の平均（音色の目安）。"""
+    e = m.max(axis=0)
+    loud = e > e.max() - 12
+    v = m[:, loud] - m[:, loud].mean(axis=0, keepdims=True)
+    return v.mean(axis=1)
 
 
 def match_instrument(stem: str, x: np.ndarray, raw: list, sf2: str, sr: int = T.SR,
@@ -296,7 +317,8 @@ def match_instrument(stem: str, x: np.ndarray, raw: list, sf2: str, sr: int = T.
     if len(ref) < sr // 2:
         return None
     ref_f = _logmel(ref / (np.abs(ref).max() + 1e-9), sr)
-    d_ref = decay_of(ref / (np.abs(ref).max() + 1e-9), [r[0] - t0 for r in seg], sr)
+    ref_l = _ltas(ref_f)
+    env_ref = envelope_feats(ref / (np.abs(ref).max() + 1e-9), sr)
     mid = int(np.median([r[2] for r in seg]))
     best, bd = None, 1e18
     for prog in CANDIDATES.get(stem, []):
@@ -315,11 +337,13 @@ def match_instrument(stem: str, x: np.ndarray, raw: list, sf2: str, sr: int = T.
         pk = np.abs(y).max()
         if pk <= 0:
             continue
-        d = _feature_dist(ref_f, _logmel(y / pk, sr))
-        if d_ref is not None:
-            dc = _cand_decay(prog, mid, sf2, sr)
-            if dc is not None:
-                d += 6.0 * (d_ref - dc) ** 2        # 伸びる音か、すぐ消える音か
+        yf = _logmel(y / pk, sr)
+        d = 0.5 * _feature_dist(ref_f, yf) + float(np.mean((ref_l - _ltas(yf)) ** 2))
+        if env_ref is not None:
+            ec = _cand_env(prog, mid, sf2, sr)
+            if ec is not None:
+                d += 3.0 * (env_ref[1] - ec[1]) ** 2           # 伸びる音か、すぐ消える音か
+                d += 8.0 * (env_ref[0] - ec[0]) ** 2           # ゆっくり立ち上がるか
         if d < bd:
             best, bd = prog, d
     return best
