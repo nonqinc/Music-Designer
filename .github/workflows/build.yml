@@ -57,8 +57,26 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force soundfonts | Out-Null
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf2" -OutFile soundfonts/MuseScore_General.sf2
-          Invoke-WebRequest "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General-License.md" -OutFile soundfonts/MuseScore_General-License.md
+          $urls = @(
+            "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf3",
+            "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf2",
+            "https://github.com/musescore/MuseScore/raw/v4.4.4/share/sound/MuseScore_General.sf3",
+            "https://github.com/musescore/MuseScore/raw/v3.6.2/share/sound/FluidR3Mono_GM.sf3"
+          )
+          $ok = $false
+          foreach ($u in $urls) {
+            $name = Split-Path $u -Leaf
+            try {
+              Write-Host "try $u"
+              Invoke-WebRequest $u -OutFile "soundfonts/$name" -ErrorAction Stop
+              $len = (Get-Item "soundfonts/$name").Length
+              Write-Host "  size $len"
+              if ($len -gt 10MB) { $ok = $true; break }
+              Remove-Item "soundfonts/$name"
+            } catch { Write-Host "  failed: $($_.Exception.Message)" }
+          }
+          if (-not $ok) { throw "SoundFont download failed" }
+          try { Invoke-WebRequest "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General_License.md" -OutFile soundfonts/MuseScore_General-License.md -ErrorAction Stop } catch { Write-Host "license not fetched" }
           Get-ChildItem soundfonts
 
       - name: Unit tests
