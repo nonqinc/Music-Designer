@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+build/
+dist/
+fluidsynth/
+soundfonts/
+selftest_out/
+*.zip
+.venv/

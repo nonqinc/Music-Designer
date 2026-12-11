@@ -1,0 +1,143 @@
+"""曲データ（拍単位。四分音符 = 1.0 拍）。"""
+from __future__ import annotations
+
+import copy
+import json
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+
+from .instruments import instrument_name
+
+FILE_VERSION = 1
+
+
+@dataclass
+class Note:
+    start: float          # 拍
+    length: float         # 拍
+    pitch: int            # MIDI ノート番号
+    velocity: int = 96
+
+    @property
+    def end(self) -> float:
+        return self.start + self.length
+
+
+@dataclass
+class Track:
+    name: str = "トラック"
+    program: int = 0
+    drum: bool = False
+    volume: float = 0.8   # 0.0-1.0
+    pan: float = 0.0      # -1.0 (左) 〜 +1.0 (右)
+    mute: bool = False
+    solo: bool = False
+    reverb: float = 0.3   # 0.0-1.0
+    notes: list[Note] = field(default_factory=list)
+
+    def sort(self):
+        self.notes.sort(key=lambda n: (n.start, n.pitch))
+
+    @property
+    def display_instrument(self) -> str:
+        return instrument_name(self.program, self.drum)
+
+
+@dataclass
+class Song:
+    title: str = "新しい曲"
+    tempo: float = 120.0          # BPM
+    beats_per_bar: int = 4        # 拍子（分子）
+    beat_unit: int = 4            # 拍子（分母）
+    key: int = 0                  # 調号（シャープ+/フラット-の数）
+    tracks: list[Track] = field(default_factory=list)
+
+    # ---- 時間計算 ----
+    @property
+    def bar_length(self) -> float:
+        """1 小節の長さ（四分音符拍）。"""
+        return self.beats_per_bar * 4.0 / self.beat_unit
+
+    def beats_to_seconds(self, beats: float) -> float:
+        return beats * 60.0 / self.tempo
+
+    def seconds_to_beats(self, sec: float) -> float:
+        return sec * self.tempo / 60.0
+
+    def end_beat(self) -> float:
+        e = 0.0
+        for t in self.tracks:
+            for n in t.notes:
+                e = max(e, n.end)
+        return e
+
+    def length_bars(self, minimum: int = 8) -> int:
+        import math
+        return max(minimum, int(math.ceil(self.end_beat() / self.bar_length)) + 1)
+
+    # ---- 再生対象 ----
+    def audible_tracks(self) -> list[Track]:
+        solos = [t for t in self.tracks if t.solo]
+        if solos:
+            return [t for t in solos if not t.mute]
+        return [t for t in self.tracks if not t.mute]
+
+    # ---- 保存 ----
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["version"] = FILE_VERSION
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Song":
+        tracks = []
+        for td in d.get("tracks", []):
+            notes = [Note(**nd) for nd in td.get("notes", [])]
+            td = {k: v for k, v in td.items() if k != "notes" and k in Track.__dataclass_fields__}
+            tracks.append(Track(**td, notes=notes))
+        kw = {k: v for k, v in d.items() if k in cls.__dataclass_fields__ and k != "tracks"}
+        return cls(**kw, tracks=tracks)
+
+    def save(self, path: str | Path):
+        Path(path).write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: str | Path) -> "Song":
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+    def clone(self) -> "Song":
+        return copy.deepcopy(self)
+
+
+def demo_song() -> Song:
+    """起動時・テスト用のサンプル曲（きらきら星＋伴奏＋ドラム）。"""
+    s = Song(title="サンプル：きらきら星", tempo=100)
+    mel = Track(name="メロディ", program=73, pan=0.0, volume=0.85)
+    tune = [60, 60, 67, 67, 69, 69, 67, None, 65, 65, 64, 64, 62, 62, 60, None]
+    for i, p in enumerate(tune):
+        if p is None:
+            continue
+        ln = 2.0 if i in (6, 14) else 1.0
+        mel.notes.append(Note(i * 1.0, ln * 0.95, p, 100))
+    pno = Track(name="ピアノ", program=0, pan=-0.35, volume=0.7)
+    chords = [(48, 52, 55), (53, 57, 60), (48, 52, 55), (43, 47, 50)]
+    for bar, ch in enumerate(chords):
+        for b in range(4):
+            for p in ch:
+                pno.notes.append(Note(bar * 4 + b, 0.9, p + 12, 70))
+    bass = Track(name="ベース", program=33, pan=0.1, volume=0.8)
+    for bar, ch in enumerate(chords):
+        bass.notes.append(Note(bar * 4, 1.9, ch[0] - 12, 95))
+        bass.notes.append(Note(bar * 4 + 2, 1.9, ch[0] - 12, 85))
+    drm = Track(name="ドラム", program=0, drum=True, pan=0.0, volume=0.7)
+    for bar in range(4):
+        for b in range(4):
+            drm.notes.append(Note(bar * 4 + b, 0.25, 36 if b % 2 == 0 else 38, 100))
+            drm.notes.append(Note(bar * 4 + b, 0.25, 42, 70))
+            drm.notes.append(Note(bar * 4 + b + 0.5, 0.25, 42, 55))
+    strings = Track(name="ストリングス", program=48, pan=0.4, volume=0.5)
+    for bar, ch in enumerate(chords):
+        for p in ch:
+            strings.notes.append(Note(bar * 4, 3.9, p + 12, 60))
+    s.tracks = [mel, pno, strings, bass, drm]
+    return s

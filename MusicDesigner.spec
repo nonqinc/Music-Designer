@@ -1,0 +1,45 @@
+# -*- mode: python ; coding: utf-8 -*-
+# PyInstaller 設定（Windows 用 onedir ビルド）
+import os
+from pathlib import Path
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules, collect_dynamic_libs
+
+root = Path(SPECPATH)
+
+datas = [(str(root / "assets"), "assets")]
+datas += collect_data_files("verovio")
+# music21: コーパス（大容量の曲データ）は除外
+datas += [d for d in collect_data_files("music21") if "corpus" not in d[0].replace("\\", "/")]
+
+binaries = []
+fs_bin = root / "fluidsynth" / "bin"
+if fs_bin.is_dir():
+    for f in fs_bin.iterdir():
+        if f.suffix.lower() == ".dll":
+            binaries.append((str(f), "fluidsynth/bin"))
+binaries += collect_dynamic_libs("lameenc")
+
+hidden = collect_submodules("music21", filter=lambda n: ".corpus" not in n and ".test" not in n)
+hidden += ["scipy.signal", "lameenc", "soundfile", "sounddevice", "mido", "verovio"]
+
+a = Analysis(
+    ["main.py"],
+    pathex=[str(root)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hidden,
+    excludes=["tkinter", "matplotlib", "IPython", "PyQt5", "PyQt6", "pytest"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="MusicDesigner",
+    icon=str(root / "assets" / "icon.ico"),
+    console=False,
+    upx=False,
+)
+coll = COLLECT(exe, a.binaries, a.datas, name="MusicDesigner", upx=False)

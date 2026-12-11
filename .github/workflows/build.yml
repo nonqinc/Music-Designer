@@ -1,0 +1,107 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUTF8: "1"
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest
+
+      - name: Get FluidSynth (Windows x64)
+        shell: pwsh
+        run: |
+          $rel = gh release view -R FluidSynth/fluidsynth --json assets,tagName | ConvertFrom-Json
+          Write-Host "FluidSynth $($rel.tagName)"
+          $cands = $rel.assets | Where-Object { $_.name -match 'win10-x64' -and $_.name -like '*.zip' }
+          $cands | ForEach-Object { Write-Host " candidate: $($_.name)" }
+          $a = $cands | Sort-Object { if ($_.name -match 'cpp11') { 1 } else { 0 } } | Select-Object -First 1
+          gh release download $rel.tagName -R FluidSynth/fluidsynth -p $a.name -D fs_dl
+          Expand-Archive "fs_dl/$($a.name)" fs_x
+          $dll = Get-ChildItem fs_x -Recurse -Filter 'libfluidsynth*.dll' | Select-Object -First 1
+          if (-not $dll) { throw "libfluidsynth DLL not found" }
+          New-Item -ItemType Directory -Force fluidsynth/bin | Out-Null
+          Copy-Item "$($dll.DirectoryName)\*.dll" fluidsynth/bin
+          Get-ChildItem fluidsynth/bin | ForEach-Object { Write-Host $_.Name }
+
+      - name: Cache SoundFont
+        id: sfcache
+        uses: actions/cache@v4
+        with:
+          path: soundfonts
+          key: soundfont-musescore-general-v1
+
+      - name: Get SoundFont (MuseScore General, MIT)
+        if: steps.sfcache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force soundfonts | Out-Null
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf2" -OutFile soundfonts/MuseScore_General.sf2
+          Invoke-WebRequest "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General-License.md" -OutFile soundfonts/MuseScore_General-License.md
+          Get-ChildItem soundfonts
+
+      - name: Unit tests
+        run: python -m pytest -q tests
+
+      - name: Build EXE
+        run: pyinstaller --noconfirm MusicDesigner.spec
+
+      - name: Add SoundFont and docs
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse soundfonts dist/MusicDesigner/soundfonts
+          Copy-Item README.md dist/MusicDesigner/README.md
+
+      - name: Self-test built EXE
+        shell: pwsh
+        run: |
+          $out = "$PWD\selftest_out"
+          $p = Start-Process -FilePath "dist\MusicDesigner\MusicDesigner.exe" -ArgumentList "--selftest", "`"$out`"" -Wait -PassThru
+          if (Test-Path "$out\selftest_result.txt") { Get-Content "$out\selftest_result.txt" -Encoding UTF8 }
+          if (Test-Path "$out\selftest_error.txt") { Get-Content "$out\selftest_error.txt" -Encoding UTF8 }
+          Write-Host "exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Upload self-test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest
+          path: selftest_out
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/MusicDesigner -DestinationPath MusicDesigner-win64.zip -CompressionLevel Optimal
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: MusicDesigner-win64
+          path: MusicDesigner-win64.zip
+
+      - name: Publish "latest" release
+        shell: pwsh
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>$null
+          gh release create latest MusicDesigner-win64.zip --title "Music Designer 最新版" --notes "zip を展開して MusicDesigner.exe を実行してください。（自動ビルド: ${{ github.sha }}）" --latest

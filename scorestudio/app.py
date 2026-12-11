@@ -1,0 +1,143 @@
+"""起動エントリ。  MusicDesigner.exe [曲ファイル]  /  --selftest 出力フォルダ"""
+from __future__ import annotations
+
+import os
+import sys
+import traceback
+from pathlib import Path
+
+
+def _log_path() -> Path:
+    from .config import user_dir
+    return user_dir() / "error.log"
+
+
+def selftest(out: str) -> int:
+    """GUI なしで主要機能を検証（CI / 動作確認用）。失敗で 1 を返す。"""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from .config import Settings
+    from .engine.model import demo_song, Song
+    from .engine.render import render_song
+    from .engine import export as ex
+    from .engine.notation import export_musicxml, render_svg_pages, svg_for_qt
+    from .engine import audio
+    import numpy as np
+    outd = Path(out)
+    outd.mkdir(parents=True, exist_ok=True)
+    ok = True
+    log = open(outd / "selftest_result.txt", "w", encoding="utf-8")
+
+    def say(msg):
+        print(msg, flush=True)
+        log.write(msg + "\n")
+        log.flush()
+
+    def check(name, cond, info=""):
+        nonlocal ok
+        say(("[OK]  " if cond else "[NG]  ") + name + (f"  {info}" if info else ""))
+        ok &= bool(cond)
+
+    sf2 = Settings().resolve_soundfont()
+    check("音源が見つかる", sf2 is not None, str(sf2))
+    song = demo_song()
+    for sr in (44100, 96000, 192000):
+        a = render_song(song, sf2, sr)
+        peak = float(np.abs(a).max())
+        check(f"レンダリング {sr}Hz", a.shape[1] == 2 and 0.5 < peak <= 1.0, f"peak={peak:.3f}")
+    ex.write_wav(outd / "demo_96k24.wav", render_song(song, sf2, 96000), 96000, "24bit")
+    ex.write_mp3(outd / "demo.mp3", render_song(song, sf2, 48000), 48000)
+    import soundfile as sf
+    check("WAV 96k/24bit", sf.info(str(outd / "demo_96k24.wav")).samplerate == 96000)
+    check("MP3", (outd / "demo.mp3").stat().st_size > 10000)
+    s2 = song.clone()
+    s2.tracks = [s2.tracks[0]]
+    s2.tracks[0].pan = -1.0
+    a = render_song(s2, sf2, 48000)
+    rms = np.sqrt((a ** 2).mean(0))
+    check("定位（左いっぱい）", rms[0] > rms[1] * 3, f"L={rms[0]:.3f} R={rms[1]:.3f}")
+    ex.export_midi(song, outd / "demo.mid")
+    s3 = ex.import_midi(outd / "demo.mid")
+    check("MIDI 往復", len(s3.tracks) == len(song.tracks) and
+          sum(len(t.notes) for t in s3.tracks) == sum(len(t.notes) for t in song.tracks))
+    song.save(outd / "demo.mdsong")
+    check("曲ファイル往復", Song.load(outd / "demo.mdsong").to_dict() == song.to_dict())
+    export_musicxml(song, outd / "demo.musicxml")
+    check("MusicXML", (outd / "demo.musicxml").stat().st_size > 1000)
+    pages = render_svg_pages(song, 1200)
+    check("楽譜 SVG", len(pages) >= 1 and "<path" in pages[0])
+    devs = audio.list_output_devices()
+    say("出力デバイス: " + ", ".join(f"{d['name']} [{d['api']}]" for d in devs[:12]))
+
+    # GUI 起動とスクリーンショット
+    from PySide6.QtWidgets import QApplication
+    from .gui.theme import STYLESHEET
+    from .gui.mainwindow import MainWindow
+    app = QApplication.instance() or QApplication(sys.argv)
+    app.setStyleSheet(STYLESHEET)
+    w = MainWindow(Settings(), demo_song())
+    w.show()
+    app.processEvents()
+    w.grab().save(str(outd / "screenshot_roll.png"))
+    w.tabs.setCurrentWidget(w.score)
+    w.refresh_score()
+    import time
+    t0 = time.time()
+    while time.time() - t0 < 20 and not w.score.pages:
+        app.processEvents()
+        time.sleep(0.05)
+    for _ in range(30):
+        app.processEvents()
+    check("楽譜タブ表示", len(w.score.pages) >= 1)
+    w.grab().save(str(outd / "screenshot_score.png"))
+    w.dirty = False
+    w.close()
+    say("RESULT: " + ("PASS" if ok else "FAIL"))
+    log.close()
+    return 0 if ok else 1
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] == "--selftest":
+        out = args[1] if len(args) > 1 else "selftest_out"
+        try:
+            code = selftest(out)
+        except Exception:
+            Path(out).mkdir(parents=True, exist_ok=True)
+            (Path(out) / "selftest_error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+            code = 2
+        os._exit(code)
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtGui import QIcon
+    from .gui.theme import STYLESHEET
+    from .gui.mainwindow import MainWindow
+    from .config import APP_TITLE, Settings
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_TITLE)
+    app.setStyleSheet(STYLESHEET)
+
+    def excepthook(t, v, tb):
+        msg = "".join(traceback.format_exception(t, v, tb))
+        try:
+            _log_path().write_text(msg, encoding="utf-8")
+        except Exception:
+            pass
+        QMessageBox.critical(None, "エラー", f"予期しないエラーが起きました。\n{v}\n\n記録: {_log_path()}")
+
+    sys.excepthook = excepthook
+    from PySide6.QtGui import QIcon
+    from .config import app_dir
+    ico = app_dir() / "assets" / "icon.png"
+    if ico.exists():
+        app.setWindowIcon(QIcon(str(ico)))
+    w = MainWindow(Settings.load())
+    files = [a for a in args if not a.startswith("-")]
+    if files:
+        w.open_path(files[0])
+    w.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
