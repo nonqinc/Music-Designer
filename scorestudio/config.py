@@ -61,6 +61,10 @@ class Settings:
     last_dir: str = ""
     octave: int = 4
     recent: list = field(default_factory=list)
+    ai_provider: str = "claude"
+    ai_keys: dict = field(default_factory=dict)     # {"claude": "...", ...}（この PC の設定フォルダにのみ保存）
+    ai_models: dict = field(default_factory=dict)   # {"claude": "claude-sonnet-5-5", ...}
+    ai_panel: bool = True
 
     @classmethod
     def load(cls) -> "Settings":

@@ -65,6 +65,13 @@ def selftest(out: str) -> int:
     check("MusicXML", (outd / "demo.musicxml").stat().st_size > 1000)
     pages = render_svg_pages(song, 1200)
     check("楽譜 SVG", len(pages) >= 1 and "<path" in pages[0])
+    from .engine import ai as ai_engine
+    msg, acts = ai_engine.parse_reply('{"message":"ok","actions":[{"type":"set_tempo","bpm":90},'
+                                      '{"type":"add_track","name":"t","notes":[[0,1,"C4",90]]}]}')
+    s4 = demo_song()
+    n0 = len(s4.tracks)
+    ai_engine.apply_actions(s4, acts)
+    check("AI 編集の解析と適用", msg == "ok" and s4.tempo == 90 and len(s4.tracks) == n0 + 1)
     devs = audio.list_output_devices()
     say("出力デバイス: " + ", ".join(f"{d['name']} [{d['api']}]" for d in devs[:12]))
 

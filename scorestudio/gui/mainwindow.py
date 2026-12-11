@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QUndoStack, QUndoCommand, QActionGroup
-from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QTabWidget,
+from PySide6.QtWidgets import (QDockWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QTabWidget,
                                QToolBar, QLabel, QDoubleSpinBox, QComboBox, QPushButton, QFileDialog,
                                QMessageBox, QProgressDialog, QApplication, QSizePolicy, QInputDialog)
 
@@ -18,6 +18,7 @@ from ..engine.render import render_song
 from ..engine import export as ex
 from . import workers
 from .dialogs import InstrumentDialog, SettingsDialog, ExportDialog
+from .aipanel import AiPanel, AiSettingsDialog
 from .keyboard import Keyboard
 from .pianoroll import PianoRollPanel
 from .scoreview import ScoreView
@@ -124,6 +125,7 @@ class MainWindow(QMainWindow):
         tb.addSeparator()
         btn("📤 書き出し", "WAV / MP3 / MIDI / 楽譜 に書き出す", self.export)
         btn("⚙ 設定", "出力デバイス・音質・音源", self.open_settings)
+        self.ai_b = btn("🤖 AI", "AI作曲アシスタントを表示／非表示", self._toggle_ai, checkable=True)
 
         # 中央
         central = QWidget()
@@ -205,6 +207,20 @@ class MainWindow(QMainWindow):
         cl.addWidget(split)
         self.setCentralWidget(central)
 
+        self.ai_panel = AiPanel(self.settings, lambda: (self.song, self.roll.track), self.apply_ai_actions)
+        self.ai_panel.undo_fn = self.undo.undo
+        self.ai_panel.open_settings.connect(self.open_ai_settings)
+        self.ai_dock = QDockWidget("AI", self)
+        self.ai_dock.setObjectName("aiDock")
+        self.ai_dock.setWidget(self.ai_panel)
+        self.ai_dock.setFeatures(QDockWidget.DockWidgetClosable | QDockWidget.DockWidgetMovable)
+        self.ai_dock.setTitleBarWidget(QWidget())
+        self.ai_dock.setMinimumWidth(330)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.ai_dock)
+        self.ai_dock.visibilityChanged.connect(lambda v: self.ai_b.setChecked(v))
+        self.ai_dock.setVisible(self.settings.ai_panel)
+        self.ai_b.setChecked(self.settings.ai_panel)
+
         self.pos_l = QLabel()
         self.statusBar().addPermanentWidget(self.pos_l)
         self.audio_l = QLabel()
@@ -241,6 +257,7 @@ class MainWindow(QMainWindow):
             a.setEnabled(False)
         s = mb.addMenu("設定")
         self._act(s, "出力デバイス・音質・音源…", self.open_settings)
+        self._act(s, "AIの設定（APIキー）…", self.open_ai_settings)
         h = mb.addMenu("ヘルプ")
         self._act(h, "使い方", self.show_help, QKeySequence.HelpContents)
         self._act(h, "バージョン情報", lambda: QMessageBox.about(
@@ -770,6 +787,38 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(1500, self._apply_live_track)
         return None
 
+    # ================= AI =================
+    def _toggle_ai(self):
+        self.ai_dock.setVisible(self.ai_b.isChecked())
+        self.settings.ai_panel = self.ai_b.isChecked()
+
+    def open_ai_settings(self):
+        AiSettingsDialog(self.settings, self).exec()
+        self.settings.save()
+        self.ai_panel.reload_provider()
+
+    def apply_ai_actions(self, actions: list) -> tuple[list, list]:
+        """AI の編集を曲に反映（1 回の Ctrl+Z でまとめて戻せる）。"""
+        from ..engine import ai as ai_engine
+        was_playing = bool(self.engine and self.engine.playing)
+        log, errs = ai_engine.apply_actions(self.song, actions)
+        if log:
+            cur = self.roll.track
+            if actions and any(a.get("type") == "add_track" for a in actions):
+                cur = len(self.song.tracks) - 1
+            cur = max(0, min(cur, len(self.song.tracks) - 1))
+            self._sync_header()
+            self.commit("AIによる編集")
+            self.tracks.set_song(self.song, cur)
+            self.roll.set_song(self.song)
+            self.roll.set_track(cur)
+            self._apply_live_track()
+            self.roll_panel.sync_bars()
+            self.roll.update()
+            if was_playing:
+                self._live_changed()
+        return log, errs
+
     def show_help(self):
         QMessageBox.information(self, "使い方", (
             "【音符を置く】\n"
@@ -785,6 +834,9 @@ class MainWindow(QMainWindow):
             " ・左の「＋楽器を追加」で楽器を増やす\n"
             " ・🎵ボタンで楽器を変更、音量と定位（左右）を調整\n"
             " ・M＝その楽器を消音、S＝その楽器だけ鳴らす\n\n"
+            "【AIに頼む】\n"
+            " ・右側の「AI作曲アシスタント」に話しかけるだけで、曲を作ったり直したりできます\n"
+            " ・初回は ⚙ から Claude / Gemini / ChatGPT のどれかのAPIキーを入れてください\n\n"
             "【再生・書き出し】\n"
             " ・スペースキーで再生／停止、小節番号の帯をクリックで再生位置\n"
             " ・「書き出し」で WAV / MP3 / MIDI / 楽譜(MusicXML)"))

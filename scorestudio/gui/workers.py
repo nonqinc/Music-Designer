@@ -1,10 +1,14 @@
-"""バックグラウンド処理（画面を固まらせない）。"""
+"""バックグラウンド処理（画面を固まらせない）。
+
+結果の受け取り（on_done / on_fail / on_progress）は必ず画面側のスレッドで実行する。
+（ラムダを signal に直接つなぐと作業スレッドで実行されてしまうため、中継用 QObject を挟む）
+"""
 from __future__ import annotations
 
 import threading
 import traceback
 
-from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 
 class Worker(QObject):
@@ -28,23 +32,49 @@ class Worker(QObject):
             self.failed.emit(f"{type(e).__name__}: {e}")
 
 
+class _Relay(QObject):
+    """画面スレッドに属し、結果を受け取って各コールバックを呼ぶ。"""
+
+    def __init__(self, parent, on_done, on_fail, on_progress):
+        super().__init__(parent)
+        self.on_done, self.on_fail, self.on_progress = on_done, on_fail, on_progress
+
+    @Slot(object)
+    def done(self, r):
+        if self.on_done:
+            self.on_done(r)
+
+    @Slot(str)
+    def failed(self, m):
+        if self.on_fail:
+            self.on_fail(m)
+
+    @Slot(float)
+    def progress(self, f):
+        if self.on_progress:
+            self.on_progress(f)
+
+
 def start(parent, fn, *args, on_done=None, on_fail=None, on_progress=None, **kw) -> Worker:
     th = QThread(parent)
     w = Worker(fn, *args, **kw)
+    relay = _Relay(parent, on_done, on_fail, on_progress)
     w.moveToThread(th)
     th.started.connect(w.run)
-    if on_done:
-        w.done.connect(on_done)
-    if on_fail:
-        w.failed.connect(on_fail)
-    if on_progress:
-        w.progress.connect(on_progress)
+    w.done.connect(relay.done)
+    w.failed.connect(relay.failed)
+    w.progress.connect(relay.progress)
     w.done.connect(th.quit)
     w.failed.connect(th.quit)
-    th.finished.connect(th.deleteLater)
-    w._thread = th
+    w._thread, w._relay = th, relay
     parent._workers = getattr(parent, "_workers", set())
     parent._workers.add(w)
-    th.finished.connect(lambda: parent._workers.discard(w))
+
+    def cleanup():
+        parent._workers.discard(w)
+        relay.deleteLater()
+        th.deleteLater()
+
+    th.finished.connect(cleanup)
     th.start()
     return w
