@@ -139,3 +139,25 @@ def test_more_returns_to_topic_menu(win, monkeypatch):
     win._tutorial.close_with("more")
     pump(100)
     assert seen == [1]
+
+
+def test_reopen_after_finished_overlay_deleted(win, monkeypatch):
+    """1回見終えたあとにもう一度ガイドを開いても、削除済みの画面に触らない（実機で出たエラーの再発防止）。"""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    monkeypatch.setattr(tu.TopicDialog, "exec", lambda self: setattr(self, "choice", "notes") or 1)
+    for how in ("done", "skip"):
+        win.tutorial()
+        assert tu.active(win) is not None
+        win._tutorial.close_with(how)
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)   # 画面の実体を本当に消す
+        pump(50)
+        win.tutorial()                     # ここで以前は「already deleted」で落ちた
+        assert tu.active(win) is not None
+        tu.active(win).close_with("skip")
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    # 見ている途中でもう一度開いた場合
+    win.tutorial()
+    first = tu.active(win)
+    win.tutorial()
+    assert tu.active(win) is not first
+    tu.active(win).close_with("skip")

@@ -1036,8 +1036,8 @@ class MainWindow(QMainWindow):
 
     def tutorial(self, *_args, first: bool = False):
         from . import tutorial as tu
-        ov = getattr(self, "_tutorial", None)
-        if ov is not None and ov.isVisible():
+        ov = tu.active(self)
+        if ov is not None:
             ov.close_with("skip")
         self.settings.tutorial_seen = True
         dlg = tu.TopicDialog(self, tu.topics(), first, self.settings.tutorial_startup)

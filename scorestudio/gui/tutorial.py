@@ -161,6 +161,8 @@ class TutorialOverlay(QWidget):
         except Exception:
             pass
         self.hide()
+        if getattr(self.win, "_tutorial", None) is self:
+            self.win._tutorial = None          # 削除済みの画面を覚えたままにしない
         self.finished.emit(how)
         self.deleteLater()
 
@@ -568,16 +570,29 @@ def topics() -> list[Topic]:
     ]
 
 
+def active(win) -> "TutorialOverlay | None":
+    """いま出ているチュートリアル（なければ None）。削除済みの画面は無いものとして扱う。"""
+    ov = getattr(win, "_tutorial", None)
+    if ov is None:
+        return None
+    try:
+        import shiboken6
+        if not shiboken6.isValid(ov) or not ov.isVisible():
+            win._tutorial = None
+            return None
+    except RuntimeError:
+        win._tutorial = None
+        return None
+    return ov
+
+
 def start(win, topic_id: str, on_finish: Callable[[str], None] | None = None) -> TutorialOverlay | None:
     t = next((x for x in topics() if x.id == topic_id), None)
     if t is None:
         return None
-    old = getattr(win, "_tutorial", None)
+    old = active(win)
     if old is not None:
-        try:
-            old.close_with("skip")
-        except Exception:
-            pass
+        old.close_with("skip")
     ov = TutorialOverlay(win, t.build(win), t.title)
     win._tutorial = ov
     if on_finish:
