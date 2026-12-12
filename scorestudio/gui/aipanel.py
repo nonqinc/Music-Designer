@@ -277,10 +277,14 @@ class AiSettingsDialog(QDialog):
     def _fetch(self, k: str):
         key = self.keys[k].text().strip()
         link = f'<a href="{ai.PROVIDERS[k]["key_url"]}" style="color:#7FB0FF;">APIキーの取得ページ</a>'
-        self.stat[k].setText("確認中…")
+        self.stat[k].setText("使えるモデルを確認中…（数十秒かかります）")
 
         def job(progress=None, cancel=None):
-            return ai.list_models(k, key)
+            ids = ai.list_models(k, key)
+            if progress:
+                progress(0.5)
+            good = ai.usable_models(k, key, ids)       # 実際に使えるものだけ
+            return good or ids
 
         def done(ids):
             self.lists[k] = list(ids)
@@ -291,7 +295,7 @@ class AiSettingsDialog(QDialog):
                 self.models[k].setCurrentText(cur)
             elif ids:
                 self.models[k].setCurrentIndex(0)
-            self.stat[k].setText(f"✔ 接続できました（{len(ids)}個のモデル）　" + link)
+            self.stat[k].setText(f"✔ 使えるモデルだけ {len(ids)}個 を表示しました　" + link)
 
         workers.start(self, job, on_done=done,
                       on_fail=lambda m: self.stat[k].setText("✖ " + m.split("\n")[0][:90] + "　" + link))

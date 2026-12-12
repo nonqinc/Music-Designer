@@ -118,14 +118,16 @@ def complete(provider: str, api_key: str, model: str, system: str, messages: lis
         raise last
 
 
-def _complete_once(provider: str, api_key: str, model: str, system: str, messages: list[dict]) -> str:
+def _complete_once(provider: str, api_key: str, model: str, system: str, messages: list[dict],
+                   timeout: int = TIMEOUT) -> str:
     if not api_key:
         raise AIError("APIキーが未設定です。⚙ から設定してください。")
     model = model or PROVIDERS[provider]["model"]
     if provider == "claude":
         j = _http("https://api.anthropic.com/v1/messages",
                   {"x-api-key": api_key, "anthropic-version": "2023-06-01"},
-                  {"model": model, "max_tokens": 12000, "system": system, "messages": messages})
+                  {"model": model, "max_tokens": 12000, "system": system, "messages": messages},
+                  timeout)
         return "".join(b.get("text", "") for b in j.get("content", []) if b.get("type") == "text")
     if provider == "gemini":
         contents = [{"role": "user" if m["role"] == "user" else "model",
@@ -133,7 +135,8 @@ def _complete_once(provider: str, api_key: str, model: str, system: str, message
         j = _http(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                   {"x-goog-api-key": api_key},
                   {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
-                   "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 16000}})
+                   "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 16000}},
+                  timeout)
         cands = j.get("candidates") or []
         if not cands:
             fb = j.get("promptFeedback", {})
@@ -145,12 +148,12 @@ def _complete_once(provider: str, api_key: str, model: str, system: str, message
         hdr = {"Authorization": f"Bearer {api_key}"}
         body = {"model": model, "messages": msgs, "response_format": {"type": "json_object"}}
         try:
-            j = _http("https://api.openai.com/v1/chat/completions", hdr, body)
+            j = _http("https://api.openai.com/v1/chat/completions", hdr, body, timeout)
         except AIError as e:
             if "response_format" not in str(e):
                 raise
             body.pop("response_format")
-            j = _http("https://api.openai.com/v1/chat/completions", hdr, body)
+            j = _http("https://api.openai.com/v1/chat/completions", hdr, body, timeout)
         return j["choices"][0]["message"].get("content") or ""
     raise AIError(f"未対応のAIです: {provider}")
 
@@ -175,6 +178,28 @@ def list_models(provider: str, api_key: str) -> list[str]:
                 and not re.search(r"(audio|realtime|tts|transcribe|image|embedding|search|instruct)", i)]
         return sorted(keep, reverse=True)
     raise AIError("未対応のAIです")
+
+
+def usable_models(provider: str, api_key: str, ids: list[str], limit: int = 12) -> list[str]:
+    """一覧の中から、実際に使えるモデルだけを選ぶ（ごく短い質問を1回ずつ送って確かめる）。
+    404・400・403 などで断られたものは除く。混み合い（429）・一時的な障害は「使える」として残す。"""
+    from concurrent.futures import ThreadPoolExecutor
+    cand = list(ids)[:limit]
+
+    def ok(m: str) -> bool:
+        try:
+            _complete_once(provider, api_key, m, "Reply with the single word: ok",
+                           [{"role": "user", "content": "ok"}], timeout=40)
+            return True
+        except AIError as e:
+            t = str(e)
+            return "（429）" in t or "混み合" in t or "通信" in t
+        except Exception:
+            return False
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        res = list(ex.map(ok, cand))
+    return [m for m, g in zip(cand, res) if g]
 
 
 # =============== 曲 → AI に渡すデータ ===============

@@ -276,3 +276,46 @@ def test_settings_dialog_remembers_model_list(monkeypatch):
     d.accept()
     assert st.ai_models["gemini"] == "gemini-3.6-flash"
     assert st.ai_model_lists["gemini"] == ["gemini-3.8-flash", "gemini-3.6-flash"]
+
+
+def test_usable_models_keeps_only_working_ones(monkeypatch):
+    ai.USED.clear()
+
+    def fake(url, headers, body=None, timeout=0):
+        m = url.split("/models/")[1].split(":")[0]
+        if m == "gemini-2.5-flash":
+            raise ai.AIError(ai._explain_http(404, '{"error":{"message":"no longer available to new users"}}'))
+        if m == "gemini-3.1-pro-preview":
+            raise ai.AIError(ai._explain_http(429, "{}"))          # 混み合い＝使えるので残す
+        if m == "gemini-3.6-flash":
+            raise ai.AIError(ai._explain_http(400, '{"error":{"message":"modalities not supported"}}'))
+        return {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}
+    monkeypatch.setattr(ai, "_http", fake)
+    ids = ai.filter_models("gemini", GEMINI_LIST)
+    got = ai.usable_models("gemini", "k", ids)
+    assert "gemini-2.5-flash" not in got and "gemini-3.6-flash" not in got
+    assert "gemini-3.8-flash" in got and "gemini-3.1-pro-preview" in got
+    assert got == [m for m in ids if m in got]                     # おすすめ順のまま
+
+
+def test_settings_dialog_fetch_shows_only_usable(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from scorestudio.config import Settings
+    from scorestudio.gui.aipanel import AiSettingsDialog
+    from .conftest import pump
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(ai, "list_models", lambda k, key: list(GEMINI_LIST))
+    monkeypatch.setattr(ai, "usable_models", lambda k, key, ids, limit=12: ["gemini-3.8-flash", "gemini-3.5-flash-lite"])
+    st = Settings()
+    d = AiSettingsDialog(st)
+    d.keys["gemini"].setText("KEY")
+    d._fetch("gemini")
+    import time
+    end = time.time() + 5
+    while "✔" not in d.stat["gemini"].text() and time.time() < end:
+        pump(30)
+    items = [d.models["gemini"].itemText(i) for i in range(d.models["gemini"].count())]
+    assert items == ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    assert d.models["gemini"].currentText() == "gemini-3.8-flash"
+    d.accept()
+    assert st.ai_model_lists["gemini"] == items
