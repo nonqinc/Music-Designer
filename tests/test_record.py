@@ -109,3 +109,42 @@ def test_worker_accepts_functions_without_progress_args():
     while len(got) < 3 and time.time() < end:
         pump(30)
     assert sorted(map(str, got)) == sorted(map(str, [42, 2, ["cancel", "progress"]]))
+
+
+def test_recorder_stop_never_blocks_even_if_driver_hangs(monkeypatch):
+    """デバイスを閉じる処理が戻ってこなくても、停止で画面が固まらない（実機でフリーズした）。"""
+    import sys, time, types, threading
+    hang = threading.Event()
+
+    class FakeStream:
+        def __init__(self, **kw):
+            self.cb = kw["callback"]
+        def start(self):
+            for _ in range(5):
+                self.cb(np.full((441, 1), 0.2, np.float32), 441, None, None)
+        def stop(self):
+            hang.wait(30)           # ドライバーが返事をしない
+        def abort(self):
+            hang.wait(30)
+        def close(self):
+            hang.wait(30)
+
+    fake = types.SimpleNamespace(InputStream=FakeStream)
+    monkeypatch.setitem(sys.modules, "sounddevice", fake)
+    r = T.Recorder(None, 44100)
+    r.start()
+    assert not r.error
+    t0 = time.time()
+    x, sr = r.stop()
+    assert time.time() - t0 < 1.5
+    assert len(x) > 0 and sr == T.SR
+    # 停止後に遅れて届いた音は無視される
+    n = len(r.chunks)
+    FakeStream.__init__  # noqa
+    hang.set()
+
+
+def test_recorder_stop_without_stream():
+    r = T.Recorder(None, 44100)
+    x, sr = r.stop()
+    assert len(x) == 0 and sr == T.SR

@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 
 from .model import Note
@@ -295,31 +297,43 @@ class Recorder:
         self.level = 0.0
         self.stream = None
         self.error = ""
+        self._open = False
 
     def start(self):
         import sounddevice as sd
 
         def cb(indata, frames, t, status):
+            if not self._open:
+                return
             m = indata.mean(axis=1).copy()
             self.chunks.append(m)
             self.level = float(np.abs(m).max())
 
         try:
+            self._open = True
             self.stream = sd.InputStream(samplerate=self.sr, channels=1, device=self.device,
                                          dtype="float32", callback=cb)
             self.stream.start()
         except Exception as e:
+            self._open = False
             self.error = str(e)
             self.stream = None
 
     def stop(self) -> tuple[np.ndarray, int]:
-        if self.stream:
-            try:
-                self.stream.stop()
-                self.stream.close()
-            except Exception:
-                pass
-            self.stream = None
+        """録音を止めて、録れた音を返す。デバイスを閉じる処理は別スレッドに任せ、
+        ドライバーが返事をしなくても画面が固まらないようにする。"""
+        self._open = False                      # これ以降の音は受け取らない
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            def close():
+                for fn in ("abort", "close"):    # stop() は再生待ちで止まることがあるので abort で即終了
+                    try:
+                        getattr(stream, fn)()
+                    except Exception:
+                        pass
+            th = threading.Thread(target=close, name="recorder-close", daemon=True)
+            th.start()
+            th.join(0.4)                        # 長くても少しだけ待つ。それ以上は待たない
         x = np.concatenate(self.chunks) if self.chunks else np.zeros(0, np.float32)
         return resample(x, self.sr), SR
 

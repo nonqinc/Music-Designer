@@ -202,6 +202,45 @@ def _fix_std_streams():
                 pass
 
 
+def _hang_log_path() -> Path:
+    from .config import user_dir
+    return user_dir() / "hang.log"
+
+
+def _start_watchdog(app):
+    """画面が8秒以上反応しなくなったら、どこで止まっているかを hang.log に書き出す（原因調べ用）。"""
+    import faulthandler
+    import threading
+    import time
+    from PySide6.QtCore import QTimer
+    beat = [time.monotonic()]
+    tm = QTimer(app)
+    tm.timeout.connect(lambda: beat.__setitem__(0, time.monotonic()))
+    tm.start(500)
+    app._watchdog_timer = tm
+
+    def run():
+        dumped = False
+        while True:
+            time.sleep(2)
+            late = time.monotonic() - beat[0]
+            if late > 8 and not dumped:
+                dumped = True
+                try:
+                    p = _hang_log_path()
+                    if p.exists() and p.stat().st_size > 200_000:
+                        p.unlink()
+                    with open(p, "a", encoding="utf-8") as f:
+                        f.write(f"\n===== 画面が {late:.0f} 秒反応しませんでした {time.strftime('%Y-%m-%d %H:%M:%S')} =====\n")
+                        f.flush()
+                        faulthandler.dump_traceback(file=f, all_threads=True)
+                except Exception:
+                    pass
+            elif late < 3:
+                dumped = False
+    threading.Thread(target=run, name="watchdog", daemon=True).start()
+
+
 def main():
     _fix_std_streams()
     args = sys.argv[1:]
@@ -243,6 +282,7 @@ def main():
     if files:
         w.open_path(files[0])
     w.show()
+    _start_watchdog(app)
     w.maybe_tutorial()
     sys.exit(app.exec())
 
