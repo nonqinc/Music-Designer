@@ -193,6 +193,10 @@ class AiPanel(QWidget):
 
     def _done(self, request: str, result):
         msg, actions, raw = result
+        used = ai.USED.pop(self.settings.ai_provider, None)       # 自動で切り替わったモデルを覚える
+        if used:
+            self.settings.ai_models[self.settings.ai_provider] = used
+            self.settings.save()
         self.busy = False
         self.send_b.setEnabled(True)
         self.status.setText("")
@@ -200,6 +204,8 @@ class AiPanel(QWidget):
         if actions:
             log, errs = self.apply_fn(actions)
         out = msg or ("編集しました。" if log else "")
+        if used:
+            out += f"\n\n（モデルが使えなかったため、{used} に自動で切り替えました）"
         if log:
             out += "\n\n✅ " + "\n✅ ".join(log)
         if errs:
@@ -233,7 +239,7 @@ class AiSettingsDialog(QDialog):
         note.setWordWrap(True)
         note.setObjectName("hint")
         lay.addWidget(note)
-        self.keys, self.models, self.stat = {}, {}, {}
+        self.keys, self.models, self.stat, self.lists = {}, {}, {}, {}
         for k, v in ai.PROVIDERS.items():
             g = QGroupBox(v["label"])
             f = QFormLayout(g)
@@ -244,7 +250,9 @@ class AiSettingsDialog(QDialog):
             mod = QComboBox()
             mod.setEditable(True)
             cur = settings.ai_models.get(k, "") or v["model"]
-            mod.addItem(cur)
+            saved = ai.filter_models(k, list(settings.ai_model_lists.get(k, [])))
+            self.lists[k] = saved
+            mod.addItems(saved if cur in saved else [cur] + saved)
             mod.setCurrentText(cur)
             row = QHBoxLayout()
             row.addWidget(mod, 1)
@@ -275,6 +283,7 @@ class AiSettingsDialog(QDialog):
             return ai.list_models(k, key)
 
         def done(ids):
+            self.lists[k] = list(ids)
             cur = self.models[k].currentText()
             self.models[k].clear()
             self.models[k].addItems(ids)
@@ -291,6 +300,8 @@ class AiSettingsDialog(QDialog):
         for k in ai.PROVIDERS:
             self.s.ai_keys[k] = self.keys[k].text().strip()
             self.s.ai_models[k] = self.models[k].currentText().strip()
+            if self.lists.get(k):
+                self.s.ai_model_lists[k] = list(self.lists[k])
         if not self.s.ai_keys.get(self.s.ai_provider):
             for k in ai.PROVIDERS:
                 if self.s.ai_keys.get(k):

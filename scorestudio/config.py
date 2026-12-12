@@ -64,6 +64,7 @@ class Settings:
     ai_provider: str = "claude"
     ai_keys: dict = field(default_factory=dict)     # {"claude": "...", ...}（この PC の設定フォルダにのみ保存）
     ai_models: dict = field(default_factory=dict)   # {"claude": "claude-sonnet-5-5", ...}
+    ai_model_lists: dict = field(default_factory=dict)   # 取得したモデル一覧（次に開いたときも出す）
     ai_panel: bool = True
     voicevox_url: str = "http://127.0.0.1:50021"
     voicevox_exe: str = ""        # run.exe の場所（空=自動で探す）

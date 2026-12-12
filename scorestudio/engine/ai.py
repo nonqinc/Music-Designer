@@ -16,7 +16,7 @@ from .model import Note, Song, Track
 PROVIDERS = {
     "claude": {"label": "Claude", "model": "claude-sonnet-5-5",
                "key_url": "https://console.anthropic.com/settings/keys"},
-    "gemini": {"label": "Gemini", "model": "gemini-2.5-flash",
+    "gemini": {"label": "Gemini", "model": "gemini-flash-latest",
                "key_url": "https://aistudio.google.com/apikey"},
     "openai": {"label": "ChatGPT", "model": "gpt-5",
                "key_url": "https://platform.openai.com/api-keys"},
@@ -70,8 +70,55 @@ def _explain_http(code: int, raw: str) -> str:
     return f"エラー（{code}）: {detail}"
 
 
+USED: dict[str, str] = {}      # 自動で切り替えた場合に、実際に使ったモデル（provider → model）
+
+_GEMINI_BAD = re.compile(r"(tts|image|imagen|live|audio|embedding|aqa|veo|lyria|robotics|computer-use|"
+                         r"transcribe|omni|deep-research|antigravity|native|learnlm|banana|vision|gemma)", re.I)
+
+
+def _gemini_rank(name: str):
+    """新しい版が先、安定版が先、軽量版は後ろ。"""
+    nums = tuple(-int(x) if x.isdigit() else 0 for x in re.findall(r"\d+", name.split("-latest")[0])[:3])
+    return (nums or (0,), "preview" in name or "exp" in name, "lite" in name, "latest" in name, name)
+
+
+def filter_models(provider: str, ids: list[str]) -> list[str]:
+    """文章を作れるモデルだけにして、おすすめ順に並べる（音声読み上げ・画像・ライブ用などは除く）。"""
+    if provider != "gemini":
+        return list(ids)
+    ok = [i for i in ids if i.startswith("gemini") and not _GEMINI_BAD.search(i)]
+    return sorted(dict.fromkeys(ok), key=_gemini_rank)
+
+
+_FALLBACK_ERR = re.compile(r"（404）|no longer available|not found|modalit|not supported", re.I)
+
+
 def complete(provider: str, api_key: str, model: str, system: str, messages: list[dict]) -> str:
-    """messages = [{role: user|assistant, content: str}, ...] → 返答テキスト"""
+    """messages = [{role: user|assistant, content: str}, ...] → 返答テキスト。
+    Gemini でモデルが使えない（廃止・新規利用不可・音声専用など）ときは、使える最新のモデルへ自動で切り替える。"""
+    try:
+        return _complete_once(provider, api_key, model, system, messages)
+    except AIError as e:
+        if provider != "gemini" or not _FALLBACK_ERR.search(str(e)):
+            raise
+        try:
+            alts = [m for m in list_models(provider, api_key) if m != (model or "")]
+        except AIError:
+            raise e
+        last = e
+        for alt in alts[:3]:
+            try:
+                out = _complete_once(provider, api_key, alt, system, messages)
+                USED[provider] = alt
+                return out
+            except AIError as e2:
+                last = e2
+                if not _FALLBACK_ERR.search(str(e2)):
+                    break
+        raise last
+
+
+def _complete_once(provider: str, api_key: str, model: str, system: str, messages: list[dict]) -> str:
     if not api_key:
         raise AIError("APIキーが未設定です。⚙ から設定してください。")
     model = model or PROVIDERS[provider]["model"]
@@ -118,9 +165,9 @@ def list_models(provider: str, api_key: str) -> list[str]:
     if provider == "gemini":
         j = _http("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
                   {"x-goog-api-key": api_key}, None, 30)
-        return [m["name"].split("/", 1)[-1] for m in j.get("models", [])
-                if "generateContent" in m.get("supportedGenerationMethods", [])
-                and m["name"].split("/", 1)[-1].startswith("gemini")]
+        ids = [m["name"].split("/", 1)[-1] for m in j.get("models", [])
+               if "generateContent" in m.get("supportedGenerationMethods", [])]
+        return filter_models("gemini", ids)
     if provider == "openai":
         j = _http("https://api.openai.com/v1/models", {"Authorization": f"Bearer {api_key}"}, None, 30)
         ids = [m["id"] for m in j.get("data", [])]

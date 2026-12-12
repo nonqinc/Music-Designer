@@ -219,3 +219,60 @@ def test_worker_callbacks_run_on_gui_thread():
             break
     main = threading.get_ident()
     assert got["done"] == (42, main) and got["prog"] == main and got["worker"] != main
+
+
+GEMINI_LIST = ["gemini-2.5-flash", "gemini-2.5-flash-preview-tts", "gemini-3.8-flash", "gemini-3.6-flash",
+               "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.8-flash-tts", "gemini-3.1-flash-live",
+               "gemini-2.5-flash-image", "gemini-embedding-001", "gemini-flash-latest", "gemini-3.8-live"]
+
+
+def test_gemini_list_keeps_only_text_models_best_first():
+    got = ai.filter_models("gemini", GEMINI_LIST)
+    assert got[0] == "gemini-3.8-flash"
+    assert not any(w in m for m in got for w in ("tts", "live", "image", "embedding"))
+    assert got.index("gemini-3.6-flash") < got.index("gemini-3.5-flash-lite") < got.index("gemini-2.5-flash")
+    assert ai.filter_models("claude", ["a", "b"]) == ["a", "b"]
+
+
+def test_gemini_auto_switches_when_model_unusable(monkeypatch):
+    """選んだモデルが 404（廃止）や 400（音声専用）のとき、使える最新モデルに自動で切り替える。"""
+    ai.USED.clear()
+    tried = []
+
+    def fake(url, headers, body=None, timeout=0):
+        if url.endswith("/models?pageSize=200"):
+            return {"models": [{"name": "models/" + m, "supportedGenerationMethods": ["generateContent"]}
+                               for m in GEMINI_LIST]}
+        model = url.split("/models/")[1].split(":")[0]
+        tried.append(model)
+        if model == "gemini-2.5-flash":
+            raise ai.AIError(ai._explain_http(404, '{"error":{"message":"no longer available to new users"}}'))
+        return {"candidates": [{"content": {"parts": [{"text": '{"message":"ok","actions":[]}'}]}}]}
+    monkeypatch.setattr(ai, "_http", fake)
+    out = ai.complete("gemini", "k", "gemini-2.5-flash", "sys", [{"role": "user", "content": "hi"}])
+    assert "ok" in out and tried == ["gemini-2.5-flash", "gemini-3.8-flash"]
+    assert ai.USED["gemini"] == "gemini-3.8-flash"
+    # キーの誤りなどは切り替えずにそのまま知らせる
+    def bad(url, headers, body=None, timeout=0):
+        raise ai.AIError(ai._explain_http(401, "{}"))
+    monkeypatch.setattr(ai, "_http", bad)
+    with pytest.raises(ai.AIError):
+        ai.complete("gemini", "k", "gemini-3.8-flash", "s", [{"role": "user", "content": "x"}])
+
+
+def test_settings_dialog_remembers_model_list(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from scorestudio.config import Settings
+    from scorestudio.gui.aipanel import AiSettingsDialog
+    QApplication.instance() or QApplication([])
+    st = Settings()
+    st.ai_models["gemini"] = "gemini-2.5-flash-preview-tts"      # 音声専用モデルが選ばれていた
+    st.ai_model_lists["gemini"] = list(GEMINI_LIST)
+    d = AiSettingsDialog(st)
+    items = [d.models["gemini"].itemText(i) for i in range(d.models["gemini"].count())]
+    assert "gemini-3.8-flash" in items and len(items) > 3          # 開き直しても一覧が出る
+    d.lists["gemini"] = ["gemini-3.8-flash", "gemini-3.6-flash"]
+    d.models["gemini"].setCurrentText("gemini-3.6-flash")
+    d.accept()
+    assert st.ai_models["gemini"] == "gemini-3.6-flash"
+    assert st.ai_model_lists["gemini"] == ["gemini-3.8-flash", "gemini-3.6-flash"]
