@@ -58,6 +58,27 @@ class Chord:
     name: str             # 例 "C", "Am7", "G/B", "F#m7-5"
 
 
+_MAJOR = {"C": 0, "G": 1, "D": 2, "A": 3, "E": 4, "B": 5, "F#": 6, "C#": 7,
+          "F": -1, "Bb": -2, "Eb": -3, "Ab": -4, "Db": -5, "Gb": -6, "Cb": -7}
+_MINOR = {"A": 0, "E": 1, "B": 2, "F#": 3, "C#": 4, "G#": 5, "D#": 6, "A#": 7,
+          "D": -1, "G": -2, "C": -3, "F": -4, "Bb": -5, "Eb": -6, "Ab": -7}
+
+
+def fifths_of(v) -> int:
+    """調号を「♯＋／♭−の数」（整数）にそろえる。古いデータにある "Bb" や "Em" のような文字も受け付ける。"""
+    if isinstance(v, bool):
+        return 0
+    if isinstance(v, (int, float)):
+        return max(-7, min(7, int(v)))
+    t = str(v).strip().replace("-", "b")
+    try:
+        return max(-7, min(7, int(t)))
+    except ValueError:
+        pass
+    minor = t.endswith("m") and len(t) > 1
+    return (_MINOR if minor else _MAJOR).get(t[:-1] if minor else t, 0)
+
+
 @dataclass
 class Song:
     title: str = "新しい曲"
@@ -130,6 +151,7 @@ class Song:
         chords = [Chord(float(c.get("start", 0)), str(c.get("name", ""))) for c in d.get("chords", [])
                   if isinstance(c, dict) and c.get("name")]
         kw = {k: v for k, v in d.items() if k in cls.__dataclass_fields__ and k not in ("tracks", "chords")}
+        kw["key"] = fifths_of(kw.get("key", 0))
         return cls(**kw, tracks=tracks, chords=chords)
 
     def save(self, path: str | Path):

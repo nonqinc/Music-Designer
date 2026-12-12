@@ -39,9 +39,7 @@ def read_musicxml(path: str) -> Song:
     ks = sc.recurse().getElementsByClass(key.KeySignature)
     if len(ks):
         try:
-            from .model import Song as _S  # noqa: F401
-            k = ks[0].asKey()
-            song.key = k.tonic.name.replace("-", "b") + ("m" if k.mode == "minor" else "")
+            song.key = max(-7, min(7, int(ks[0].sharps)))    # 調号は「♯＋／♭−の数」（整数）
         except Exception:
             pass
     mm = sc.recurse().getElementsByClass(tempo.MetronomeMark)
