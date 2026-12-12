@@ -929,11 +929,14 @@ class MainWindow(QMainWindow):
         if kind == "pdf":
             self.print_dialog(True)
             return
-        ext = {"wav": "wav", "mp3": "mp3", "mid": "mid", "xml": "musicxml", "stems": "wav"}[kind]
+        ext = {"wav": "wav", "mp3": "mp3", "mid": "mid", "xml": "musicxml", "stems": "wav",
+               "stems_mp3": "mp3", "stems_mid": "mid"}[kind]
         base = Path(self.settings.last_dir or Path.home()) / f"{self.song.title}.{ext}"
         filt = {"wav": "WAV (*.wav)", "mp3": "MP3 (*.mp3)", "mid": "MIDI (*.mid)",
-                "xml": "MusicXML (*.musicxml)", "stems": "WAV (*.wav)"}[kind]
-        title = "書き出し先（楽器ごとにファイル名の後ろに楽器名が付きます）" if kind == "stems" else "書き出し"
+                "xml": "MusicXML (*.musicxml)", "stems": "WAV (*.wav)",
+                "stems_mp3": "MP3 (*.mp3)", "stems_mid": "MIDI (*.mid)"}[kind]
+        title = ("書き出し先（楽器ごとにファイル名の後ろに楽器名が付きます）"
+                 if kind.startswith("stems") else "書き出し")
         p, _ = QFileDialog.getSaveFileName(self, title, str(base), filt)
         if not p:
             return
@@ -943,7 +946,7 @@ class MainWindow(QMainWindow):
         self.settings.last_dir = str(path.parent)
         song = self.song.clone()
         sf2 = self.sf2
-        if not sf2 and kind in ("wav", "mp3", "stems"):
+        if not sf2 and kind in ("wav", "mp3", "stems", "stems_mp3"):
             QMessageBox.warning(self, "書き出せません", "音源(.sf2)がありません")
             return
         prog = QProgressDialog("書き出しています…", "中止", 0, 100, self)
@@ -1112,20 +1115,34 @@ def export_job(song, sf2, kind, sr, depth, path, progress=None, cancel=None):
     if kind == "xml":
         export_musicxml(song, path)
         return [str(path)]
-    if kind == "stems":
+    if kind in ("stems", "stems_mp3", "stems_mid"):
         files = []
         n = len(song.tracks)
+        ext = {"stems": "wav", "stems_mp3": "mp3", "stems_mid": "mid"}[kind]
         for i, t in enumerate(song.tracks):
             if not t.notes:
                 continue
-            a = render_song(song, sf2, sr, only_track=i, cancel=cancel,
-                            progress=lambda f, i=i: progress((i + f) / n) if progress else None,
-                            normalize=False)
-            safe = "".join(c for c in t.name if c not in '\\/:*?"<>|') or f"track{i+1}"
-            fp = path.with_name(f"{path.stem}_{i+1:02d}_{safe}.wav")
-            from ..engine.render import safe_level
-            ex.write_wav(fp, safe_level(a, max_gain_db=0.0), sr, depth)
+            if cancel is not None and cancel.is_set():
+                break
+            safe = "".join(c for c in t.name if c not in '\\/:*?"<>|').strip() or f"track{i+1}"
+            fp = path.with_name(f"{path.stem}_{i+1:02d}_{safe}.{ext}")
+            if kind == "stems_mid":
+                one = song.clone()
+                one.tracks = [one.tracks[i]]
+                ex.export_midi(one, fp)
+            else:
+                a = render_song(song, sf2, sr, only_track=i, cancel=cancel,
+                                progress=lambda f, i=i: progress((i + f) / n) if progress else None,
+                                normalize=False)
+                from ..engine.render import safe_level
+                a = safe_level(a, max_gain_db=0.0)
+                if kind == "stems":
+                    ex.write_wav(fp, a, sr, depth)
+                else:
+                    ex.write_mp3(fp, a, sr)
             files.append(str(fp))
+            if progress:
+                progress((i + 1) / n)
         return files
     a = render_song(song, sf2, sr, progress=progress, cancel=cancel)
     if kind == "wav":

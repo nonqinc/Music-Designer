@@ -278,8 +278,9 @@ class SettingsDialog(QDialog):
 
 class ExportDialog(QDialog):
     FORMATS = [("wav", "WAV（高音質・ハイレゾ可）"), ("mp3", "MP3（320kbps）"),
-               ("stems", "楽器ごとの WAV（まとめて）"), ("mid", "MIDI"), ("xml", "楽譜（MusicXML）"),
-               ("pdf", "楽譜（PDF・A4）")]
+               ("stems", "楽器ごとの WAV（まとめて）"), ("stems_mp3", "楽器ごとの MP3（まとめて）"),
+               ("mid", "MIDI"), ("stems_mid", "楽器ごとの MIDI（まとめて）"),
+               ("xml", "楽譜（MusicXML）"), ("pdf", "楽譜（PDF・A4）")]
 
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent)
@@ -318,7 +319,7 @@ class ExportDialog(QDialog):
 
     def _upd(self, *a):
         k = self.kind
-        self.sr.setEnabled(k in ("wav", "mp3", "stems"))
+        self.sr.setEnabled(k in ("wav", "mp3", "stems", "stems_mp3"))
         self.depth.setEnabled(k in ("wav", "stems"))
 
     @property
