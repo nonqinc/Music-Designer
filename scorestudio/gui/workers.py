@@ -11,6 +11,16 @@ import traceback
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 
+def _accepts(fn, name: str) -> bool:
+    """関数が引数 name を受け取れるか（受け取れない関数にも安全に仕事を頼めるように）。"""
+    import inspect
+    try:
+        ps = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return True
+    return name in ps or any(p.kind == p.VAR_KEYWORD for p in ps.values())
+
+
 class Worker(QObject):
     progress = Signal(float)
     done = Signal(object)
@@ -23,7 +33,12 @@ class Worker(QObject):
 
     def run(self):
         try:
-            res = self.fn(*self.args, progress=self.progress.emit, cancel=self.cancel, **self.kw)
+            extra = {}
+            if _accepts(self.fn, "progress"):
+                extra["progress"] = self.progress.emit
+            if _accepts(self.fn, "cancel"):
+                extra["cancel"] = self.cancel
+            res = self.fn(*self.args, **extra, **self.kw)
             self.done.emit(res)
         except InterruptedError:
             self.failed.emit("")

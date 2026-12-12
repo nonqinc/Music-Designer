@@ -1,10 +1,19 @@
+import os
 import numpy as np
+import pytest
 from PySide6.QtTest import QTest
 
 from scorestudio.engine import transcribe as T
 from scorestudio.engine.model import Song
 
 SR = T.SR
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _qapp():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
 
 
 def tone(m, d):
@@ -60,3 +69,43 @@ def test_dialog_midi_record(qtbot_app=None):
     assert d.ok.isEnabled()
     d.reject()
     w.close()
+
+
+def test_dialog_mic_analyze_runs_in_worker():
+    """録音後の解析（作業スレッド）が最後まで動いて、音符になる（以前は引数エラーで失敗した）。"""
+    import time
+    from PySide6.QtWidgets import QApplication
+    from scorestudio.gui.mainwindow import MainWindow
+    from scorestudio.gui.record import RecordDialog
+    from scorestudio.config import Settings
+    from .conftest import pump
+    QApplication.instance() or QApplication([])
+    w = MainWindow(Settings(), Song())
+    d = RecordDialog(w)
+    d._analyze(hum([(60, 0.5), (62, 0.5), (64, 0.5), (65, 0.5)]), SR)
+    end = time.time() + 20
+    while d.busy and time.time() < end:
+        pump(50)
+    assert not d.busy
+    assert "解析できません" not in d.msg.text(), d.msg.text()
+    assert [n.pitch for n in d.notes] == [60, 62, 64, 65]
+    d.reject()
+    w.dirty = False
+    w.close()
+
+
+def test_worker_accepts_functions_without_progress_args():
+    import time
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QObject
+    from scorestudio.gui import workers
+    from .conftest import pump
+    QApplication.instance() or QApplication([])
+    holder, got = QObject(), []
+    workers.start(holder, lambda: 42, on_done=got.append)
+    workers.start(holder, lambda a, progress=None: a + 1, 1, on_done=got.append)
+    workers.start(holder, lambda **kw: sorted(kw), on_done=got.append)
+    end = time.time() + 5
+    while len(got) < 3 and time.time() < end:
+        pump(30)
+    assert sorted(map(str, got)) == sorted(map(str, [42, 2, ["cancel", "progress"]]))
