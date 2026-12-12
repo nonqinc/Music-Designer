@@ -181,6 +181,7 @@ class TrackPanel(QWidget):
         lay.addWidget(self.area, 1)
         addb = QPushButton("＋ 楽器を追加")
         addb.setObjectName("big")
+        self.add_b = addb
         addb.clicked.connect(self.add.emit)
         lay.addWidget(addb)
         self.setMinimumWidth(270)

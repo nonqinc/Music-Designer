@@ -70,6 +70,8 @@ class Settings:
     voicevox_teacher: int = 0     # 音程ガイド用スタイルID（0=自動）
     midi_in: str = ""             # MIDIキーボード（空=使わない）
     mic_name: str = ""            # 録音に使うマイク（空=既定）
+    tutorial_seen: bool = False   # 初回のチュートリアルを出した
+    tutorial_startup: bool = False  # 起動のたびにチュートリアルの案内を出す
 
     @classmethod
     def load(cls) -> "Settings":

@@ -169,6 +169,22 @@ def selftest(out: str) -> int:
         app.processEvents()
     check("楽譜タブ表示", len(w.score.canvas.pages) >= 1)
     w.grab().save(str(outd / "screenshot_score.png"))
+    try:
+        from .gui import tutorial as tu
+        bad = []
+        for t in tu.topics():
+            ov = tu.start(w, t.id)
+            for i, st in enumerate(ov.steps):
+                ov.show_step(i)
+                if st.target is not None and ov.hole is None:
+                    bad.append(f"{t.id}#{i}")
+                if t.id == "notes" and i == 2:
+                    app.processEvents()
+                    w.grab().save(str(outd / "screenshot_tutorial.png"))
+            ov.close_with("done")
+        check("チュートリアル（全トピックで場所を光らせられる）", not bad, " ".join(bad))
+    except Exception as e:
+        check("チュートリアル（全トピックで場所を光らせられる）", False, f"{type(e).__name__}: {e}")
     w.dirty = False
     w.close()
     say("RESULT: " + ("PASS" if ok else "FAIL"))
@@ -227,6 +243,7 @@ def main():
     if files:
         w.open_path(files[0])
     w.show()
+    w.maybe_tutorial()
     sys.exit(app.exec())
 
 

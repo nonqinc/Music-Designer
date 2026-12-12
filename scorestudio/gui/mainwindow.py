@@ -131,10 +131,12 @@ class MainWindow(QMainWindow):
         self.key.currentIndexChanged.connect(self._key)
         tb.addWidget(self.key)
         tb.addSeparator()
-        btn("📤 書き出し", "WAV / MP3 / MIDI / 楽譜 に書き出す", self.export)
-        btn("🖨 印刷", "楽譜・パート譜・コード譜を印刷／PDFに保存（Ctrl+P）", self.print_dialog)
-        btn("⚙ 設定", "出力デバイス・音質・音源", self.open_settings)
+        self.export_b = btn("📤 書き出し", "WAV / MP3 / MIDI / 楽譜 に書き出す", self.export)
+        self.print_b = btn("🖨 印刷", "楽譜・パート譜・コード譜を印刷／PDFに保存（Ctrl+P）", self.print_dialog)
+        self.settings_b = btn("⚙ 設定", "出力デバイス・音質・音源", self.open_settings)
         self.ai_b = btn("🤖 AI", "AI作曲アシスタントを表示／非表示", self._toggle_ai, checkable=True)
+        self.guide_b = btn("❓ ガイド", "使い方ガイド（知りたいことを選ぶと、画面を光らせて説明します）", self.tutorial)
+        self.toolbar = tb
 
         # 中央
         central = QWidget()
@@ -247,6 +249,7 @@ class MainWindow(QMainWindow):
     def _build_menu(self):
         mb = self.menuBar()
         m = mb.addMenu("ファイル")
+        self.menus = {"file": m}
         self._act(m, "新規", self.new_song, QKeySequence.New)
         self._act(m, "開く…", self.open_file, QKeySequence.Open)
         self._act(m, "保存", self.save, QKeySequence.Save)
@@ -271,11 +274,15 @@ class MainWindow(QMainWindow):
         self._act(imp, "音楽ファイルを楽器別に分けて楽譜にする…", self.separate_dialog, "Ctrl+Shift+R")
         self._act(imp, "写真・PDF の楽譜から作る（複数ページ可・傾き自動補正）…", self.read_score_image, "Ctrl+Shift+O")
         self._act(imp, "スキャナから楽譜を読み取る…", self.scan_score)
+        self.menus["read"] = imp
         s = mb.addMenu("設定")
+        self.menus["settings"] = s
         self._act(s, "出力デバイス・音質・音源…", self.open_settings)
         self._act(s, "AIの設定（APIキー）…", self.open_ai_settings)
         h = mb.addMenu("ヘルプ")
-        self._act(h, "使い方", self.show_help, QKeySequence.HelpContents)
+        self.menus["help"] = h
+        self._act(h, "使い方ガイド（画面を光らせて説明）…", self.tutorial, QKeySequence.HelpContents)
+        self._act(h, "使い方（文章）", self.show_help)
         self._act(h, "バージョン情報", lambda: QMessageBox.about(
             self, APP_TITLE, f"{APP_TITLE} {VERSION}\n音源エンジン: FluidSynth\n楽譜: Verovio / music21"))
         sp = QAction(self)
@@ -1015,6 +1022,31 @@ class MainWindow(QMainWindow):
             if was_playing:
                 self._live_changed()
         return log, errs
+
+    # ================= チュートリアル =================
+    def maybe_tutorial(self):
+        """起動直後：初回は必ず案内する。2回目以降は、本人が「起動時に出す」を選んでいるときだけ。"""
+        st = self.settings
+        first = not st.tutorial_seen
+        if first or st.tutorial_startup:
+            QTimer.singleShot(600, lambda: self.tutorial(first=first))
+
+    def tutorial(self, *_args, first: bool = False):
+        from . import tutorial as tu
+        ov = getattr(self, "_tutorial", None)
+        if ov is not None and ov.isVisible():
+            ov.close_with("skip")
+        self.settings.tutorial_seen = True
+        dlg = tu.TopicDialog(self, tu.topics(), first, self.settings.tutorial_startup)
+        dlg.exec()
+        self.settings.tutorial_startup = dlg.startup.isChecked()
+        self.settings.save()
+        if dlg.choice:
+            self.run_topic(dlg.choice)
+
+    def run_topic(self, tid: str):
+        from . import tutorial as tu
+        tu.start(self, tid, lambda how: QTimer.singleShot(0, self.tutorial) if how == "more" else None)
 
     def show_help(self):
         QMessageBox.information(self, "使い方", (

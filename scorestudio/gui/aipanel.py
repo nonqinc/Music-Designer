@@ -64,6 +64,7 @@ class AiPanel(QWidget):
         top.addWidget(self.prov)
         gear = QPushButton("⚙")
         gear.setFixedWidth(34)
+        self.gear = gear
         gear.setToolTip("APIキー・モデルの設定")
         gear.clicked.connect(self.open_settings.emit)
         top.addWidget(gear)
